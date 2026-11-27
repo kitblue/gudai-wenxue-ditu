@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>唐宋诗人编年足迹地图 · 离线版</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="seal">唐<br>宋</span>
+    <div class="brand-txt">
+      <h1>唐宋诗人编年足迹地图</h1>
+      <p>纯前端静态站点 · 离线可运行 · 无后端依赖</p>
+    </div>
+  </div>
+  <div class="meta" id="globalMeta">—</div>
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <section class="panel">
+      <h2>诗人</h2>
+      <div class="poet-list" id="poetList"></div>
+      <div class="row-btns">
+        <button type="button" class="btn" id="btnAll">全选</button>
+        <button type="button" class="btn" id="btnNone">清空</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>年份区间</h2>
+      <div class="year-readout"><span id="yearFrom">—</span> — <span id="yearTo">—</span></div>
+      <div class="slider-wrap">
+        <input type="range" id="rangeFrom" min="700" max="1210" value="700">
+        <input type="range" id="rangeTo" min="700" max="1210" value="1210">
+      </div>
+      <label class="chk"><input type="checkbox" id="onlySelectedRange" checked> 仅显示区间内点位</label>
+    </section>
+
+    <section class="panel">
+      <h2>显示</h2>
+      <label class="chk"><input type="checkbox" id="showRoute" checked> 足迹连线</label>
+      <label class="chk"><input type="checkbox" id="showLabels" checked> 地名标注</label>
+      <label class="chk"><input type="checkbox" id="showGrid" checked> 经纬网格</label>
+      <label class="chk"><input type="checkbox" id="showRivers" checked> 江河参照</label>
+    </section>
+
+    <section class="panel">
+      <h2>播放</h2>
+      <div class="row-btns">
+        <button type="button" class="btn primary" id="btnPlay">▶ 按年推进</button>
+        <button type="button" class="btn" id="btnReset">重置</button>
+      </div>
+      <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+    </section>
+  </aside>
+
+  <section class="stage">
+    <div class="stage-head">
+      <div class="tip">滚轮缩放 · 拖拽平移 · 点击点位查看诗文</div>
+      <div class="stat" id="statLine">—</div>
+    </div>
+    <div class="map-shell" id="mapShell">
+      <svg id="map" xmlns="http://www.w3.org/2000/svg"></svg>
+      <div class="tooltip" id="tooltip" hidden></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="timeline" id="timeline"></div>
+  </section>
+</main>
+
+<footer class="foot">
+  <span>数据来源：诗人年寿与行迹参考《旧唐书》《新唐书》《宋史》本传、傅璇琮《唐代诗人丛考》、谭其骧《中国历史地图集》等公开出版成果，点位取今地经纬度，仅供示意。</span>
+  <span>底图省界由公有领域中国省级 GeoJSON 简化生成；本图为社区整理的非官方示例（非王兆鹏团队原始数据库），仅用于个人学习研究。</span>
+</footer>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-box">
+    <button class="modal-close" id="modalClose" aria-label="关闭">×</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<script src="js/geo.js"></script>
+<script src="js/data.js"></script>
+<script src="js/data2.js"></script>
+<script src="js/data3.js"></script>
+<script src="js/data4.js"></script>
+<script src="js/data5.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
