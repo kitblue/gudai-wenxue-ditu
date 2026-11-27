@@ -382,6 +382,18 @@
     return { type: "FeatureCollection", features: buildRoutes(t).tips };
   }
 
+  /* 每站诗词数缓存：dotFC 在生长动画里可能逐帧调用，不能每次重算诗库匹配 */
+  var poemCntCache = {};
+  function stopPoemCount(p, s) {
+    var k = p.id + "#" + s._i;
+    var v = poemCntCache[k];
+    if (v === undefined) {
+      v = poemsSplit(p, s.works).poems.length;
+      poemCntCache[k] = v;
+    }
+    return v;
+  }
+
   function dotFC(t) {
     var tt = t === undefined ? 1 : t;
     var feats = [];
@@ -389,11 +401,13 @@
       var seq = sortedStops(p).filter(stopVisible);
       var keep = tt >= 1 ? seq.length : Math.min(seq.length, Math.max(1, Math.floor((seq.length - 1) * tt) + 1));
       seq.slice(0, keep).forEach(function (s) {
+        var np = stopPoemCount(p, s);
         feats.push({
           type: "Feature",
           properties: {
             pid: p.id, si: s._i, year: s.year, poet: p.name,
-            place: s.place, modern: s.modern || "", event: s.event || "", color: p.color
+            place: s.place, modern: s.modern || "", event: s.event || "", color: p.color,
+            np: np, hp: np > 0 ? 1 : 0
           },
           geometry: { type: "Point", coordinates: [s.lon, s.lat] }
         });
@@ -427,6 +441,9 @@
   /* 把相机中心钉在图幅内：任何拖拽/缩放结束后，视口都不会越出图幅，
    * 因此不会再出现"拖到边缘只剩一片黑"的情况 */
   var clamping = false;
+  /* 拖动中不做每帧钳制：一帧一个 jumpTo 会把拖拽打断成"回弹/粘滞"，
+   * 因此仅在交互结束后钳制，并允许视口边沿小幅越出图幅，手感更松 */
+  var PAD_RATIO = 0.10;
   function clampCenter() {
     if (!map || !mapShell || clamping) return;
     var w = mapShell.clientWidth, h = mapShell.clientHeight;
@@ -434,18 +451,20 @@
     var scale = 512 * Math.pow(2, map.getZoom());
     var halfLng = (w / scale) * 180;
     var halfMerc = (h / scale) / 2;
+    var padLng = halfLng * PAD_RATIO, padMerc = halfMerc * PAD_RATIO;
     var c = map.getCenter();
     var yTop = mercY(BOUNDS[1][1]), yBottom = mercY(BOUNDS[0][1]);
-    var minLng = BOUNDS[0][0] + halfLng, maxLng = BOUNDS[1][0] - halfLng;
+    var minLng = BOUNDS[0][0] + halfLng - padLng, maxLng = BOUNDS[1][0] - halfLng + padLng;
     var lng = minLng > maxLng ? (BOUNDS[0][0] + BOUNDS[1][0]) / 2 : Math.min(maxLng, Math.max(minLng, c.lng));
-    var minY = yTop + halfMerc, maxY = yBottom - halfMerc;
+    var minY = yTop + halfMerc - padMerc, maxY = yBottom - halfMerc + padMerc;
     var cy = mercY(c.lat);
     var y = minY > maxY ? (yTop + yBottom) / 2 : Math.min(maxY, Math.max(minY, cy));
     var lat = Math.abs(y - cy) < 1e-9 ? c.lat : invMercY(y);
     if (Math.abs(lng - c.lng) > 1e-7 || Math.abs(lat - c.lat) > 1e-7) {
+      /* 松手后越界回位用缓动，避免瞬跳造成的“拖完被弹一下” */
       clamping = true;
-      map.jumpTo({ center: [lng, lat] });
-      clamping = false;
+      map.easeTo({ center: [lng, lat], duration: 240 });
+      window.setTimeout(function () { clamping = false; }, 320);
     }
   }
 
@@ -524,11 +543,15 @@
       syncMarkers();
     });
     map.on("error", function () { /* 静默 */ });
-    map.on("move", function () {
-      if (clampRaf) return;
-      clampRaf = requestAnimationFrame(function () { clampRaf = null; clampCenter(); });
+    map.on("movestart", function () { applyMoveLite(true); });
+    /* 移动中不再逐帧 jumpTo 钳制相机（拖动顿挫的主因），只在 moveend 钳一次；
+     * 移动期间顺带卸掉大模糊图层的填充开销 */
+    map.on("moveend", function () {
+      applyMoveLite(false);
+      clampCenter();
+      syncMarkers();
+      tuneZoom();
     });
-    map.on("moveend", function () { syncMarkers(); tuneZoom(); });
 
     if (typeof ResizeObserver !== "undefined") {
       new ResizeObserver(function () { applyBounds(); }).observe(mapShell);
@@ -817,6 +840,28 @@
         "circle-opacity": 0.18
       }
     });
+    /* 有诗词的落点：金环外圈 + 淡金晕，与普通行迹点区分（hp=1 由 dotFC 计算） */
+    map.addLayer({
+      id: "dot-poem-glow", type: "circle", source: "dot",
+      filter: ["==", ["get", "hp"], 1],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 9, 7, 18],
+        "circle-color": "#e8c66a",
+        "circle-opacity": 0.2,
+        "circle-blur": 0.7
+      }
+    });
+    map.addLayer({
+      id: "dot-poem", type: "circle", source: "dot",
+      filter: ["==", ["get", "hp"], 1],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 5.4, 7, 9],
+        "circle-color": "rgba(0,0,0,0)",
+        "circle-stroke-color": "#e8c66a",
+        "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 3, 1.6, 7, 2.6],
+        "circle-stroke-opacity": 1
+      }
+    });
     map.addLayer({
       id: "dot", type: "circle", source: "dot",
       paint: {
@@ -909,6 +954,10 @@
     if (map.getLayer("dot")) {
       map.setPaintProperty("dot", "circle-stroke-color", skin.light ? "#3a2c20" : "#06101a");
     }
+    /* 诗词点金环：浅色纸用深金保证对比，深色底用亮金 */
+    var poemInk = skin.light ? "#96701c" : "#ffd873";
+    set("dot-poem", "circle-stroke-color", poemInk);
+    set("dot-poem-glow", "circle-color", poemInk);
     if (mapShell) {
       if (skin.light) mapShell.classList.add("light"); else mapShell.classList.remove("light");
     }
@@ -1207,6 +1256,9 @@
     if (map.getLayer("dot-halo")) {
       map.setLayoutProperty("dot-halo", "visibility", z >= 3.6 ? "visible" : "none");
     }
+    if (map.getLayer("dot-poem-glow")) {
+      map.setLayoutProperty("dot-poem-glow", "visibility", z >= 3.6 ? "visible" : "none");
+    }
     if (map.getLayer("prov-line")) {
       map.setPaintProperty("prov-line", "line-opacity", z < 3 ? 0.34 : (z >= 6 ? 0.6 : 0.46));
     }
@@ -1227,6 +1279,30 @@
     });
   }
 
+  /* 移动期间的轻量档：超大模糊的雾状山影、行迹光晕与水系细描边每帧都要重做填充，
+   * 拖动时先卸掉，停下立即恢复，肉眼几乎无感但帧率明显回升 */
+  var moveLite = false;
+  function applyMoveLite(on) {
+    if (!map || !ready || moveLite === on) return;
+    moveLite = on;
+    ["range-haze-1", "range-haze-2"].forEach(function (id) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
+    });
+    /* 水系描边顶点最多，拖动中省掉，水体面色仍在，观感几乎不破 */
+    ["river-casing", "lake-line"].forEach(function (id) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, "visibility", on ? "none" : (state.showRivers ? "visible" : "none"));
+      }
+    });
+    if (on) {
+      ["route-glow", "route-sheen", "dot-poem-glow"].forEach(function (id) {
+        if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
+      });
+    } else {
+      tuneZoom();
+    }
+  }
+
   function scheduleMarkers() {
     if (markerRaf) return;
     markerRaf = requestAnimationFrame(function () { markerRaf = null; syncMarkers(); });
@@ -1235,6 +1311,8 @@
   /* ---------- 悬停与点击 ---------- */
   function bindHover() {
     map.on("mousemove", "dot", function (e) {
+      /* 移动/缩放中跳过命中查询：每次 mousemove 都要做一遍要素拾取，拖动时纯属浪费 */
+      if (map.isMoving() || map.isZooming()) { tooltipEl.hidden = true; return; }
       var f = e.features && e.features[0];
       if (!f) return;
       var pr = f.properties;
@@ -1243,6 +1321,7 @@
         '<div style="color:#c9a24a;font-size:12px">' + pr.year + " 年 · " + esc(pr.poet) + "</div>" +
         "<div>" + esc(pr.place) + (pr.modern ? "（" + esc(pr.modern) + "）" : "") + "</div>" +
         (pr.event ? '<div style="color:#8aa0b4;margin-top:2px">' + esc(pr.event) + "</div>" : "") +
+        (pr.hp ? '<div style="color:#e8c66a;margin-top:3px;font-size:11px">此地存诗 ' + pr.np + " 篇</div>" : "") +
         '<div style="color:#c9a24a;margin-top:3px;font-size:11px">点击查看此地诗词</div>';
       tooltipEl.hidden = false;
       var left = e.point.x + 14;
@@ -1604,7 +1683,8 @@
       { c: "var(--c-admin,#e8c479)", t: "行政区名" },
       { c: "var(--c-hydro,#7fc9ec)", t: "江河湖海" },
       { c: "var(--c-ridge,#93c9a6)", t: "山脉" },
-      { c: "var(--c-peak,#e99368)", t: "名山" }
+      { c: "var(--c-peak,#e99368)", t: "名山" },
+      { c: "#e8c66a", t: "金环＝此地存诗" }
     ].map(function (f) {
       return '<span class="lg"><i style="background:' + f.c + ';color:' + f.c + '"></i>' + f.t + "</span>";
     }).join("");
