@@ -28,28 +28,40 @@
       sea: "#070d14", paper: "#0e1824", land: "#182a3c", landStroke: "#3f6a92",
       grid: "#22364b", river: "#3f8ab6", range: "#2b4257", frame: "rgba(211,170,84,.42)",
       water: "#4799c2", waterEdge: "#0a2434", lake: "#0f2e42",
-      admin: "#e8c479", adminEdge: "rgba(232,196,121,.55)", hydro: "#96d8f5", ridge: "#a6dcb4", peak: "#f0a273"
+      admin: "#e8c479", adminEdge: "rgba(232,196,121,.55)", hydro: "#96d8f5", ridge: "#a6dcb4", peak: "#f0a273",
+      terr: { plateau: "#3a3a30", basin: "#33414a", plain: "#24413a", desert: "#4a4230", hill: "#2b4038" },
+      daoPal: ["#41708f", "#63527a", "#4a6b58", "#7d6749", "#3b6690", "#75663f", "#4f6e7c", "#6b5252", "#457065", "#7a7148", "#4a5c82", "#5b6a70", "#6d5445", "#3f6878", "#566b4e"],
+      daoOut: "#20262e", daoLine: "#4a6b86"
     },
     {
       id: "celadon", label: "青绿 · 山水", light: false,
       sea: "#06120f", paper: "#0c1a17", land: "#16302a", landStroke: "#4a8a72",
       grid: "#20403a", river: "#3f9fa0", range: "#27493f", frame: "rgba(180,206,150,.38)",
       water: "#4fae9f", waterEdge: "#0a2624", lake: "#0f302c",
-      admin: "#e4cd93", adminEdge: "rgba(226,204,145,.5)", hydro: "#8fe4d8", ridge: "#c2e8b4", peak: "#eeb083"
+      admin: "#e4cd93", adminEdge: "rgba(226,204,145,.5)", hydro: "#8fe4d8", ridge: "#c2e8b4", peak: "#eeb083",
+      terr: { plateau: "#2c3a33", basin: "#27404a", plain: "#1f4038", desert: "#42402c", hill: "#264035" },
+      daoPal: ["#3d6f66", "#5a5470", "#456b52", "#7a6a45", "#356f88", "#6f6440", "#4b6f72", "#685353", "#3f7263", "#757147", "#455f7d", "#566b6a", "#6b5a44", "#3c6f78", "#4f6b4c"],
+      daoOut: "#1e2a28", daoLine: "#4a7f6c"
     },
     {
       id: "ochre", label: "赭石 · 旧图", light: false,
       sea: "#100c08", paper: "#1a1410", land: "#2b2118", landStroke: "#7a5a3a",
       grid: "#3a2c20", river: "#6f8fa8", range: "#3a2c20", frame: "rgba(214,166,96,.40)",
       water: "#86aec4", waterEdge: "#1a1410", lake: "#28343e",
-      admin: "#eccb95", adminEdge: "rgba(226,182,120,.55)", hydro: "#b6dcec", ridge: "#d2dcaa", peak: "#e89b6c"
+      admin: "#eccb95", adminEdge: "rgba(226,182,120,.55)", hydro: "#b6dcec", ridge: "#d2dcaa", peak: "#e89b6c",
+      terr: { plateau: "#3d3226", basin: "#3a3126", plain: "#2f3a2a", desert: "#4d3f28", hill: "#33362a" },
+      daoPal: ["#6f5740", "#7a5250", "#5f6342", "#8a6a3e", "#4e6a7e", "#8d7443", "#6a6350", "#77563f", "#5c6550", "#847349", "#59607a", "#6b6252", "#7d5b44", "#586f6c", "#666a45"],
+      daoOut: "#241f1a", daoLine: "#7a5a3a"
     },
     {
       id: "paper", label: "素纸 · 浅赭", light: true,
       sea: "#e6ddc9", paper: "#f2ebd9", land: "#e4d7bd", landStroke: "#a98c5e",
       grid: "rgba(120,95,60,.42)", river: "#7aa2bd", range: "#c2ab84", frame: "rgba(140,104,58,.55)",
       water: "#4a7f9e", waterEdge: "#9a835f", lake: "#a9c9d4",
-      admin: "#8a5f28", adminEdge: "rgba(138,95,40,.5)", hydro: "#2b6b92", ridge: "#4a7a58", peak: "#a4432a"
+      admin: "#8a5f28", adminEdge: "rgba(138,95,40,.5)", hydro: "#2b6b92", ridge: "#4a7a58", peak: "#a4432a",
+      terr: { plateau: "#c6b393", basin: "#d9cba6", plain: "#cbd6ae", desert: "#e2cd9b", hill: "#c6cfa8" },
+      daoPal: ["#c3d3d8", "#d6c9d8", "#cbd9c4", "#e0cfae", "#bccfdd", "#dfd0a8", "#cdd6d2", "#dbc8c2", "#c2d8cd", "#d8d6b4", "#c6cde0", "#d0d4cd", "#dcc9b8", "#bcd4d8", "#ccd8bd"],
+      daoOut: "#d6d0c4", daoLine: "#8c6f42"
     }
   ];
 
@@ -82,6 +94,7 @@
     showLabels: true,
     showGrid: true,
     showRivers: true,
+    showTang: true,
     playing: false,
     timer: null,
     base: "ink",
@@ -117,9 +130,111 @@
         if (a[0] !== b[0] || a[1] !== b[1]) coords.push([a[0], a[1]]);
         polys.push([coords]);
       });
-      if (polys.length) out.push({ type: "Feature", properties: { n: prov.n || "" }, geometry: { type: "MultiPolygon", coordinates: polys } });
+      if (polys.length) out.push({
+        type: "Feature",
+        properties: { n: prov.n || "", dao: daoOf(prov.n) },
+        geometry: { type: "MultiPolygon", coordinates: polys }
+      });
     });
     return { type: "FeatureCollection", features: out };
+  }
+
+  /* ---------- 唐代行政区划（示意）：今省 → 唐道 ---------- */
+  var TANG = window.TANGSHI_TANG || { dao: [], prov: {}, zhou: [] };
+
+  function daoOf(provName) {
+    return TANG.prov[provName] || "";
+  }
+
+  function daoFC() {
+    var out = [];
+    GEO.forEach(function (prov) {
+      var d = daoOf(prov.n);
+      var hit = null;
+      TANG.dao.forEach(function (x) { if (x.n === d) hit = x; });
+      if (!hit) return;
+      var c = hit.c;
+      out.push({
+        type: "Feature",
+        properties: { n: d, out: hit.out ? 1 : 0 },
+        geometry: { type: "Point", coordinates: c }
+      });
+    });
+    return { type: "FeatureCollection", features: out };
+  }
+
+  function zhouFC() {
+    var out = [];
+    TANG.zhou.forEach(function (z) {
+      out.push({
+        type: "Feature",
+        properties: { n: z.n, m: z.m || "" },
+        geometry: { type: "Point", coordinates: z.p }
+      });
+    });
+    return { type: "FeatureCollection", features: out };
+  }
+
+  /* ---------- 地形分区（示意多边形，用于陆地分层设色） ---------- */
+  var REGIONS = (window.TANGSHI_REGIONS && window.TANGSHI_REGIONS.regions) || [];
+
+  function regionFC() {
+    var out = [];
+    REGIONS.forEach(function (r) {
+      var ring = r.p.map(function (q) { return [q[0], q[1]]; });
+      var a = ring[0], b = ring[ring.length - 1];
+      if (a[0] !== b[0] || a[1] !== b[1]) ring.push([a[0], a[1]]);
+      out.push({
+        type: "Feature",
+        properties: { n: r.n, t: r.t },
+        geometry: { type: "Polygon", coordinates: [ring] }
+      });
+    });
+    return { type: "FeatureCollection", features: out };
+  }
+
+  /* ---------- 纸纹 / 海波：canvas 程序化生成，不引入任何外部图片 ---------- */
+  function addSurfaceTextures() {
+    if (!map.hasImage("paper-grain")) {
+      var S = 160, c = document.createElement("canvas");
+      c.width = S; c.height = S;
+      var g = c.getContext("2d"), img = g.createImageData(S, S), d = img.data;
+      var seed = 20241128;
+      function rnd() { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; }
+      for (var i = 0; i < S * S; i++) {
+        var v = rnd();
+        /* 纤维状明暗：多数像素近中性，少量深/浅斑点做旧纸颗粒 */
+        var t = v > 0.965 ? 255 : (v < 0.35 ? 0 : 128);
+        d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = t;
+        d[i * 4 + 3] = v > 0.965 ? 42 : (v < 0.35 ? 26 : 0);
+      }
+      g.putImageData(img, 0, 0);
+      /* 叠几道斜向纤维，模拟帘纹纸 */
+      g.strokeStyle = "rgba(0,0,0,.05)"; g.lineWidth = 0.7;
+      for (var k = 0; k < 14; k++) {
+        g.beginPath();
+        var y0 = rnd() * S;
+        g.moveTo(0, y0); g.lineTo(S, y0 + (rnd() - 0.5) * 8);
+        g.stroke();
+      }
+      map.addImage("paper-grain", g.getImageData(0, 0, S, S));
+    }
+    if (!map.hasImage("sea-ripple")) {
+      var W = 96, H = 72, c2 = document.createElement("canvas");
+      c2.width = W; c2.height = H;
+      var g2 = c2.getContext("2d");
+      g2.clearRect(0, 0, W, H);
+      g2.strokeStyle = "rgba(0,0,0,.16)"; g2.lineWidth = 0.9;
+      for (var row = 6; row < H; row += 12) {
+        g2.beginPath();
+        for (var x = 0; x <= W; x += 4) {
+          var y = row + Math.sin(x / 9) * 1.9;
+          if (x === 0) g2.moveTo(x, y); else g2.lineTo(x, y);
+        }
+        g2.stroke();
+      }
+      map.addImage("sea-ripple", g2.getImageData(0, 0, W, H));
+    }
   }
 
   function waterFC() {
@@ -398,6 +513,7 @@
       attributionControl: false
     });
     window.__map = map;
+    window.__tsMap = map;
     map.on("load", function () {
       ready = true;
       addSources();
@@ -430,6 +546,9 @@
     map.addSource("water-line", { type: "geojson", data: water.lines, tolerance: 0.4 });
     map.addSource("water-poly", { type: "geojson", data: water.polys, tolerance: 0.3 });
     map.addSource("ranges", { type: "geojson", data: mountainFC(), tolerance: 0.4 });
+    map.addSource("region", { type: "geojson", data: regionFC(), tolerance: 0.2 });
+    map.addSource("dao", { type: "geojson", data: daoFC(), tolerance: 0.2 });
+    map.addSource("zhou", { type: "geojson", data: zhouFC(), tolerance: 0.2 });
     map.addSource("route", { type: "geojson", data: emptyFC(), tolerance: 0.5, lineMetrics: true });
     map.addSource("tip", { type: "geojson", data: emptyFC() });
     map.addSource("dot", { type: "geojson", data: emptyFC() });
@@ -486,6 +605,30 @@
 
   function addLayers() {
     addRouteImages();
+    addSurfaceTextures();
+    /* 真实地形晕渲底图：Natural Earth II 1:50m 陆面晕渲（公有领域），铺在整幅地图最底层，
+       取代原先"陆块单色矢量填充"，海底与山脉起伏、荒漠、高原都是真实地形色 */
+    if (!map.getSource("terrain")) {
+      map.addSource("terrain", {
+        type: "image",
+        url: "assets/terrain-cn.webp",
+        coordinates: [[63, 61], [151, 61], [151, 1], [63, 1]]
+      });
+    }
+    if (!map.getLayer("terrain")) {
+      map.addLayer({
+        id: "terrain", type: "raster", source: "terrain",
+        paint: {
+          "raster-opacity": 1,
+          "raster-fade-duration": 0
+        }
+      });
+    }
+    /* 海面：先铺一层程序化波纹，压在最底下，被陆块盖住后只留海域可见 */
+    map.addLayer({
+      id: "sea-ripple", type: "fill", source: "frame",
+      paint: { "fill-pattern": "sea-ripple", "fill-opacity": 0.12 }
+    }, "geo-fill");
     /* 陆块：省界多边形合并填色，海面即纸面底色，全部为矢量色块 */
     map.addLayer({
       id: "geo-fill", type: "fill", source: "geo",
@@ -495,6 +638,37 @@
       id: "geo-line", type: "line", source: "geo",
       paint: { "line-color": skin.landStroke, "line-width": 1, "line-opacity": 0.95 }
     });
+    /* 地形分区：高原 / 盆地 / 平原 / 沙漠 / 丘陵分层设色，压在陆块之上、省界之下 */
+    map.addLayer({
+      id: "region-fill", type: "fill", source: "region",
+      paint: {
+        "fill-color": ["match", ["get", "t"],
+          "plateau", "#000000", "basin", "#000000", "plain", "#000000",
+          "desert", "#000000", "hill", "#000000", "#000000"],
+        "fill-opacity": 0.42
+      }
+    }, "range-line");
+    /* 山脉晕染：三层由宽到窄的模糊线，做山体起伏的雾状阴影 */
+    map.addLayer({
+      id: "range-haze-1", type: "line", source: "ranges",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "rgba(0,0,0,.5)",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 2, 64, 6, 34, 9, 20],
+        "line-blur": 26,
+        "line-opacity": 0.14
+      }
+    }, "range-line");
+    map.addLayer({
+      id: "range-haze-2", type: "line", source: "ranges",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "rgba(0,0,0,.5)",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 2, 30, 6, 18, 9, 11],
+        "line-blur": 10,
+        "line-opacity": 0.18
+      }
+    }, "range-line");
     map.addLayer({
       id: "range-line", type: "line", source: "ranges",
       layout: { "line-cap": "round", "line-join": "round" },
@@ -515,6 +689,17 @@
     map.addLayer({
       id: "grid-line", type: "line", source: "grid",
       paint: { "line-color": skin.grid, "line-width": 0.8, "line-dasharray": [4, 4] }
+    });
+    /* 唐制州府：仅唐模式可见，年代早于诗人活动期，作行迹落点参照 */
+    map.addLayer({
+      id: "zhou-dot", type: "circle", source: "zhou",
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 2.6, 1.8, 6, 3.2],
+        "circle-color": "rgba(0,0,0,0)",
+        "circle-stroke-color": "rgba(0,0,0,.45)",
+        "circle-stroke-width": 0.9,
+        "circle-opacity": 0.9
+      }
     });
     /* 水面：湖泊填色 + 岸线，河流双线（暗岸 + 亮面），按 Natural Earth scalerank 分级粗细 */
     var wW = function (base) {
@@ -545,6 +730,11 @@
         "line-width": wW(2.0),
         "line-opacity": ["interpolate", ["linear"], ["zoom"], 2.5, 0.6, 6, 0.86, 9, 0.94]
       }
+    });
+    /* 纸纹：程序化颗粒罩全图，压住矢量色块的"塑料感" */
+    map.addLayer({
+      id: "paper-grain", type: "fill", source: "frame",
+      paint: { "fill-pattern": "paper-grain", "fill-opacity": 0.5 }
     });
     /* 行迹：外氤氲 → 暗色描边 → 沿行进方向渐亮的线身 → 白色流光点线 */
     map.addLayer({
@@ -639,6 +829,22 @@
   }
 
   /* ---------- 纸本皮肤（纯矢量，无瓦片/无贴图） ---------- */
+  /* 地形底图按皮肤调色：暗皮压暗降饱和、赭石偏暖、素纸提亮去色，四套皮肤共用一张真彩底图 */
+  function reliefTint(skin) {
+    if (!map.getLayer("terrain")) return;
+    var map4 = {
+      ink: { hi: 0.40, lo: 0.04, sat: -0.62, con: 0.30, hue: 0 },
+      celadon: { hi: 0.46, lo: 0.05, sat: -0.52, con: 0.26, hue: 24 },
+      ochre: { hi: 0.66, lo: 0.10, sat: -0.40, con: 0.24, hue: 10 },
+      paper: { hi: 1.00, lo: 0.42, sat: -0.30, con: 0.04, hue: 16 }
+    }[state.base] || { hi: 0.85, lo: 0.10, sat: -0.35, con: 0.12, hue: 0 };
+    map.setPaintProperty("terrain", "raster-brightness-max", map4.hi);
+    map.setPaintProperty("terrain", "raster-brightness-min", map4.lo);
+    map.setPaintProperty("terrain", "raster-saturation", map4.sat);
+    map.setPaintProperty("terrain", "raster-contrast", map4.con);
+    map.setPaintProperty("terrain", "raster-hue-rotate", map4.hue);
+  }
+
   function applySkin() {
     if (!map || !ready) return;
     var found = null;
@@ -647,14 +853,40 @@
     var set = function (id, k, v) { if (map.getLayer(id)) map.setPaintProperty(id, k, v); };
     set("bg", "background-color", skin.sea);
     set("paper-fill", "fill-color", skin.paper);
-    set("geo-fill", "fill-color", skin.land);
-    set("geo-fill", "fill-opacity", 0.92);
-    set("geo-line", "line-color", skin.landStroke);
+    /* 唐制：陆块按十五道填色；现代：整体一色 */
+    var daoKeys = [], daoVals = [];
+    TANG.dao.forEach(function (d, i) {
+      daoKeys.push(d.n);
+      daoVals.push(d.out ? skin.daoOut : skin.daoPal[i % skin.daoPal.length]);
+    });
+    function daoFill() {
+      var expr = ["match", ["get", "dao"]];
+      for (var i = 0; i < daoKeys.length; i++) { expr.push(daoKeys[i]); expr.push(daoVals[i]); }
+      expr.push(skin.land);
+      return expr;
+    }
+    set("geo-fill", "fill-color", state.showTang ? daoFill() : skin.land);
+    set("geo-fill", "fill-opacity", state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16);
+    set("geo-line", "line-color", state.showTang ? (skin.daoLine || skin.landStroke) : skin.landStroke);
+    set("geo-line", "line-opacity", state.showTang ? (skin.light ? 0.5 : 0.62) : 0.95);
+    set("geo-line", "line-width", state.showTang ? 1.3 : 1);
+    set("region-fill", "fill-color", ["match", ["get", "t"],
+      "plateau", skin.terr.plateau, "basin", skin.terr.basin, "plain", skin.terr.plain,
+      "desert", skin.terr.desert, "hill", skin.terr.hill, skin.land]);
+    set("region-fill", "fill-opacity", skin.light ? 0.06 : 0.07);
+    set("range-haze-1", "line-color", skin.light ? "rgba(150,120,70,.9)" : "rgba(120,160,190,.75)");
+    set("range-haze-2", "line-color", skin.light ? "rgba(150,120,70,.9)" : "rgba(120,160,190,.75)");
+    set("sea-ripple", "fill-opacity", skin.light ? 0.14 : 0.10);
+    set("paper-grain", "fill-opacity", skin.light ? 0.55 : 0.4)
+    reliefTint(skin);;
+    set("zhou-dot", "circle-stroke-color", skin.adminEdge);
+    set("zhou-dot", "circle-stroke-opacity", state.showTang ? 0.75 : 0);
     ensureAdminLayer();
     ensureNineDash();
     set("jd-line", "line-color", skin.adminEdge);
     set("prov-line", "line-color", skin.adminEdge);
-    set("prov-line", "line-opacity", skin.light ? 0.42 : 0.5);
+    /* 唐模式下现代省界退为极淡底纹，避免与开元十五道争主次 */
+    set("prov-line", "line-opacity", state.showTang ? (skin.light ? 0.12 : 0.16) : (skin.light ? 0.42 : 0.5));
     var shellEl = document.querySelector(".map-shell");
     if (shellEl) {
       shellEl.style.setProperty("--c-admin", skin.admin);
@@ -693,6 +925,7 @@
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRoute ? "visible" : "none");
     });
     if (map.getLayer("grid-line")) map.setLayoutProperty("grid-line", "visibility", state.showGrid ? "visible" : "none");
+    if (map.getLayer("zhou-dot")) map.setLayoutProperty("zhou-dot", "visibility", state.showTang ? "visible" : "none");
     ["lake-fill", "lake-line", "river-casing", "river-fill"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRivers ? "visible" : "none");
     });
@@ -823,7 +1056,29 @@
     var out = [];
     if (!map || !ready || !state.showLabels) return out;
     var z = map.getZoom();
-    if (z >= 2.2) {
+    if (z >= 2.2 && state.showTang) {
+      /* 唐制模式：以十五道与州府名为行政标注，现代省名让位 */
+      TANG.dao.forEach(function (d) {
+        out.push({
+          place: "@d:" + d.n, lon: d.c[0], lat: d.c[1], text: d.n,
+          cls: d.out ? "lbl-dao-out" : "lbl-dao", anchor: "center"
+        });
+      });
+      if (z < 6 && state.showRivers) {
+        SEA_LABELS.forEach(function (s) {
+          out.push({ place: "@s:" + s.n, lon: s.lon, lat: s.lat, text: s.n, cls: "lbl-sea", anchor: "center" });
+        });
+      }
+      if (z >= 4.2) {
+        TANG.zhou.forEach(function (zz) {
+          out.push({
+            place: "@z:" + zz.n, lon: zz.p[0], lat: zz.p[1], text: zz.n,
+            cls: "lbl-zhou", anchor: "center"
+          });
+        });
+      }
+    }
+    if (z >= 2.2 && !state.showTang) {
       var provs = [];
       GEO.forEach(function (prov) {
         var rings = prov.r || [], best = null, bestA = -1;
@@ -841,9 +1096,12 @@
         provs.sort(function (a, b) { return b.area - a.area; });
         provs = provs.slice(0, 18);
       }
-      provs.forEach(function (q) {
-        out.push({ place: "@p:" + q.nm, lon: q.c[0], lat: q.c[1], text: q.nm, cls: "lbl-admin", anchor: "center" });
-      });
+      /* 唐制模式下以十五道名为主，现代省名退场，避免两套行政名混排 */
+      if (!state.showTang) {
+        provs.forEach(function (q) {
+          out.push({ place: "@p:" + q.nm, lon: q.c[0], lat: q.c[1], text: q.nm, cls: "lbl-admin", anchor: "center" });
+        });
+      }
       if (z < 6 && state.showRivers) {
         SEA_LABELS.forEach(function (s) {
           out.push({ place: "@s:" + s.n, lon: s.lon, lat: s.lat, text: s.n, cls: "lbl-sea", anchor: "center" });
@@ -1013,19 +1271,68 @@
     return life ? String(life) : "";
   }
 
-  function poemsOf(p, works) {
-    if (!POEMS || !POEMS.poets) return [];
-    var lib = POEMS.poets[p.name];
-    if (!lib || !lib.poems || !lib.poems.length) return [];
-    var picked = [];
+  /* 只返回真正命中题名的诗，不再用"同作者前两首"顶替，避免张冠李戴 */
+  function poemsSplit(p, works) {
+    var lib = (POEMS && POEMS.poets) ? POEMS.poets[p.name] : null;
+    var poems = [], miss = [], seen = {};
     (works || []).forEach(function (t) {
-      var key = String(t).replace(/[《》]/g, "");
-      for (var i = 0; i < lib.poems.length; i++) {
-        if (String(lib.poems[i].title).replace(/[《》]/g, "") === key) { picked.push(lib.poems[i]); return; }
+      var isObj = t && Object.prototype.toString.call(t) === "[object Object]";
+      var raw = isObj ? (t.title || t.name || "") : t;
+      var key = String(raw).replace(/[《》]/g, "").trim();
+      if (!key || key === "undefined" || seen[key]) return;
+      seen[key] = 1;
+      /* 行迹数据自带全文时直接采用，不再依赖诗库匹配 */
+      if (isObj && t.text) { poems.push({ title: key, text: t.text }); return; }
+      var found = null;
+      if (lib && lib.poems) {
+        for (var i = 0; i < lib.poems.length; i++) {
+          if (String(lib.poems[i].title).replace(/[《》]/g, "").trim() === key) { found = lib.poems[i]; break; }
+        }
       }
+      if (found) poems.push(found); else miss.push(key);
     });
-    if (picked.length) return picked;
-    return lib.poems.slice(0, 2);
+    return { poems: poems, miss: miss };
+  }
+
+  function poemsOf(p, works) { return poemsSplit(p, works).poems; }
+
+  /* 诗 / 文的粗分：这些篇名尾字多为散文、赋、书、记之类，不冒充诗 */
+  function workKind(t) {
+    return /(记|赋|序|表|书|论|说|铭|传|赞|颂|碑|状|启|行|吟序)$/.test(String(t).replace(/[《》]/g, "")) ? "文" : "诗";
+  }
+
+  var TRANS = window.TANGSHI_TRANS || {};
+
+  function poemHTML(w, poetName, year) {
+    if (!w || !w.title || String(w.title).trim() === "undefined") return "";
+    var key = String(w.title).replace(/[《》]/g, "").trim();
+    var tr = TRANS[key] || TRANS[w.title] || "";
+    var by = poetName ? '<span class="by">' + esc(poetName) + (year ? " · " + year + " 年" : "") + "</span>" : "";
+    return '<div class="poem">' +
+      '<div class="ttl">《' + esc(w.title) + "》" + by + "</div>" +
+      '<div class="orig">' + escLines(w.text) + "</div>" +
+      (tr ? '<div class="trans"><i>译</i>' + escLines(tr) + "</div>"
+          : '<div class="trans none">此篇译文待补</div>') +
+      "</div>";
+  }
+
+  function titleOf(t) {
+    if (t && Object.prototype.toString.call(t) === "[object Object]") return String(t.title || t.name || t.t || "");
+    return String(t == null ? "" : t);
+  }
+
+  function missHTML(titles, poetName, year) {
+    if (!titles || !titles.length) return "";
+    var rows = titles.map(function (t) {
+      var nm = titleOf(t).replace(/[《》]/g, "").trim();
+      if (!nm || nm === "undefined") return "";
+      return '<div class="miss-row"><b>《' + esc(nm) + "》</b>" +
+        '<em>' + workKind(nm) + "</em>" +
+        '<span class="note">本库暂未收录全文，仅见篇名</span></div>';
+    }).join("");
+    if (!rows) return "";
+    return '<div class="miss"><div class="miss-hd">' + esc(poetName || "") +
+      (year ? " · " + year + " 年" : "") + " 其他相关篇目</div>" + rows + "</div>";
   }
 
   function openPoet(s) {
@@ -1039,12 +1346,11 @@
       '<div class="kv"><b>此地</b><span><button class="place-link" data-place="' + esc(s.place) + '">看「' +
       esc(s.place) + "」全部诗词（" + placeIndex(s.place).length + " 次行迹）</button></span></div>";
 
-    var ps = poemsOf(p, s.works);
-    ps.forEach(function (w) {
-      html += '<div class="poem"><div class="ttl">《' + esc(w.title) + "》</div>" + escLines(w.text) + "</div>";
-    });
-    if (!ps.length && s.works && s.works.length) {
-      html += '<div class="kv"><b>相关</b><span>' + esc(s.works.join("、")) + "</span></div>";
+    var sp = poemsSplit(p, s.works);
+    sp.poems.forEach(function (w) { html += poemHTML(w, "", 0); });
+    html += missHTML(sp.miss, "", 0);
+    if (!sp.poems.length && !sp.miss.length) {
+      html += '<div class="kv"><b>诗作</b><span>此行迹无系年诗作</span></div>';
     }
     html += '<div class="kv" style="margin-top:14px"><b>诗人</b><span>' + esc(p.intro || "—") + "</span></div>";
     $("modalBody").innerHTML = html;
@@ -1070,26 +1376,26 @@
     var html = "<h3>" + esc(place) + " · 此地诗词</h3>" +
       '<div class="sub">' + esc(rows[0].stop.modern || place) + " · " + rows.length + " 次行迹 · " +
       Math.min.apply(null, years) + "—" + Math.max.apply(null, years) + " 年</div>";
-    var shown = 0;
+    var shown = 0, LIMIT = 18;
     rows.forEach(function (r) {
-      if (shown >= 14) return;
-      var ps = poemsOf(r.poet, r.stop.works);
-      if (!ps.length) {
+      if (shown >= LIMIT) return;
+      var sp = poemsSplit(r.poet, r.stop.works);
+      sp.poems.forEach(function (w) {
+        if (shown >= LIMIT) return;
+        shown += 1;
+        html += poemHTML(w, r.poet.name, r.stop.year);
+      });
+      if (sp.miss.length) {
+        html += missHTML(sp.miss, r.poet.name, r.stop.year);
+        shown += 1;
+      }
+      if (!sp.poems.length && !sp.miss.length) {
         shown += 1;
         html += '<div class="kv"><b>' + esc(r.poet.name) + " · " + r.stop.year + " 年</b><span>" +
-          esc(r.stop.event || "—") +
-          (r.stop.works && r.stop.works.length ? "（相关：" + esc(r.stop.works.join("、")) + "）" : "") + "</span></div>";
-        return;
+          esc(r.stop.event || "—") + "</span></div>";
       }
-      ps.forEach(function (w) {
-        if (shown >= 14) return;
-        shown += 1;
-        html += '<div class="poem"><div class="ttl">《' + esc(w.title) + "》" +
-          '<span class="by">' + esc(r.poet.name) + " · " + r.stop.year + " 年</span></div>" +
-          escLines(w.text) + "</div>";
-      });
     });
-    if (shown >= 14) html += '<div class="sub" style="margin-top:10px">已列前 14 首，点侧栏诗人可看其完整行迹</div>';
+    if (shown >= LIMIT) html += '<div class="sub" style="margin-top:10px">已列前 ' + LIMIT + ' 组，点侧栏诗人可看其完整行迹</div>';
     $("modalBody").innerHTML = html;
     $("modal").hidden = false;
   }
@@ -1215,6 +1521,13 @@
     $("showLabels").addEventListener("change", function (e) { state.showLabels = e.target.checked; syncMarkers(); });
     $("showGrid").addEventListener("change", function (e) { state.showGrid = e.target.checked; refresh(); });
     $("showRivers").addEventListener("change", function (e) { state.showRivers = e.target.checked; refresh(); });
+    if ($("showTang")) {
+      $("showTang").addEventListener("change", function (e) {
+        state.showTang = e.target.checked;
+        applySkin();
+        refresh();
+      });
+    }
 
     $("baseSelect").addEventListener("change", function (e) {
       state.base = e.target.value;
@@ -1622,6 +1935,7 @@
     $("showLabels").checked = true;
     $("showGrid").checked = true;
     $("showRivers").checked = true;
+    if ($("showTang")) $("showTang").checked = state.showTang;
     $("baseSelect").value = state.base;
     refreshList();
     if (map && ready) { applySkin(); fitHome(); }
