@@ -248,3 +248,37 @@ window.TANGSHI_DATA = {
 
 ### 5. 署名
 CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biographical Database Project (CBDB), Harvard University；CHGIS, Version 6, Harvard-Yenching Institute and Fudan University（CC BY-NC-SA）。本项目对数据的取舍、简化与可视化由本站自行完成，与上述机构无隶属或背书关系。
+
+## 十三、本轮改动：轨迹流动光点（流动方向即行程方向）
+
+### 1. 目标与口径
+- 轨迹线由「静态线 + 箭头」升级为「自带流动光点的线条」：亮白光点沿线持续移动。
+- 流动方向严格等于行程方向，即按站点年份递增、由首站流向末站，不做往返、不做随机。
+
+### 2. 实现
+- 弧长参数化：`buildRoutes()` 在生成平滑曲线后，顺带算出每个采样点的累计平面弧长 `cum` 与总长 `total`，存入 `paths`（与 `lines/tips/segs` 同一份 `routeCache`，不重复拟合曲线）。
+- 等距取点：`pointAtLen(path, s)` 对 `cum` 二分后线性插值，光点按 `u = (k/n + phase + off) % 1` 取 `s = u × 已生长长度`，保证沿线匀速、绝不脱离曲线。
+- 方向：`u` 递增对应曲线参数递增，而曲线由 `sortedStops()` 按年份升序生成，故光点流动方向天然等于行程方向。
+- 生长同步：取点上限乘当前 `state.grow`，未画出的路段不会出现提前跑出的光点；时间轴回拨、播放推进时自动跟随。
+- 相位错开：`phaseSeed(pid)` 为每位诗人给出固定相位偏移，各线光点不同步起跑，避免全图节拍器感。
+- 贴图：`addRouteImages()` 按诗人主色逐人生成 `flow-<pid>` 径向渐变贴图（暖白硬核 + 主色外晕），逐帧只改坐标不换图。
+- 图层：新增 GeoJSON 源 `route-flow` 与 symbol 图层 `route-flow`，插在 `route-sheen` 与 `route-arrow` 之间；`icon-allow-overlap`、`icon-ignore-placement` 均为 true，避免光点被站点符号挤掉。
+- 端点减淡：`op` 属性按 `u` 在两端做淡出，光点进出站点不突兀。
+
+### 3. 性能策略
+- 独立 `requestAnimationFrame` 循环 `flowStep()`，与生长动画解耦；绘制节流至 25fps（`setData` 次数减半，肉眼仍连续）。
+- 拖动/缩放（`map.isMoving() / isZooming()`）期间直接跳过更新，松手即续上，不占用拖动帧。
+- 光点间距按缩放分级：`z<4.6` 6.0°、`z<6` 3.8°、`z<7.5` 2.7°、更近 2.0°，单线最多 12 个，近景自然加密且不会糊成亮带。
+- `z<4.0` 时整层隐藏（小比例尺下线路挤成一团，光点只会变成噪点）；`applyMoveLite(true)` 的轻量档同样隐藏该层。
+
+### 4. 验证
+- 语法：`node --check js/app.js` 通过；页面加载控制台 0 JS 报错。
+- 图层：`route-flow` 源与图层均创建成功，初始 `zoom 3.29` 自动隐藏，`zoom 6 / 7.6` 正常显示；全量光点 280 个。
+- 方向：对 27 条线路逐点比对最近曲线顶点索引，全部为「前进 多于 后退」（回绕点单列），27/27 通过。
+- 生长一致性：时间轴拨到 45% 时光点降至 75 个，与已生长线段长度同步。
+- 性能：模拟拖动 120 帧，帧间隔中位 8 ms、p90 11 ms，未回退此前的拖动流畅度。
+- 命中链路：悬停/点击仍走 `route-hit` 图层委托，与新增 symbol 图层无冲突，`route-seg` 199 段不变。
+
+### 5. 说明
+- 原有 `route-arrow` 方向箭头保留：光点在 `z<4.0` 隐藏时仍由箭头提示方向；若要完全改由光点表达，删掉 `tuneZoom()` 中 `route-arrow` 的可见性赋值即可。
+

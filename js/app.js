@@ -371,15 +371,23 @@
   }
 
   /* 每段等量采样，故 truncate 的"按段比例"正好等于"按行程进度"，播放动画无需另作处理 */
-  var routeCache = { t: -1, lines: null, tips: null };
+  var routeCache = { t: -1, lines: null, tips: null, segs: null, paths: null };
 
   function buildRoutes(t) {
     if (routeCache.t === t && routeCache.lines) return routeCache;
-    var lines = [], tips = [], segs = [];
+    var lines = [], tips = [], segs = [], paths = [];
     visiblePoets().forEach(function (p) {
       var seq = sortedStops(p).filter(stopVisible);
       if (seq.length < 2) return;
       var curve = smoothPath(seq.map(function (s) { return [s.lon, s.lat]; }), SMOOTH_PER);
+      /* 弧长参数化：流动光点沿线匀速取点，与渲染曲线同源，光点绝不会偏离线外 */
+      var kxLen = Math.cos(((seq[0].lat + seq[seq.length - 1].lat) / 2) * Math.PI / 180) || 1;
+      var cum = [0], totalLen = 0;
+      for (var cq = 1; cq < curve.length; cq++) {
+        totalLen += distPlane(curve[cq - 1], curve[cq], kxLen);
+        cum.push(totalLen);
+      }
+      paths.push({ coords: curve, cum: cum, total: totalLen, icon: "flow-" + p.id, off: phaseSeed(p.id) });
       var coords = truncate(curve, t);
       if (coords.length < 2) return;
       lines.push({
@@ -416,7 +424,7 @@
         });
       }
     });
-    routeCache = { t: t, lines: lines, tips: tips, segs: segs };
+    routeCache = { t: t, lines: lines, tips: tips, segs: segs, paths: paths };
     return routeCache;
   }
 
@@ -440,6 +448,99 @@
 
   function segFC(t) {
     return { type: "FeatureCollection", features: buildRoutes(t).segs };
+  }
+
+  /* ---------- 轨迹流动光点 ----------
+   * 每条行迹按弧长参数化，光点以统一相位匀速由起点流向终点：起点是行程首站、
+   * 终点是末站，因此光点流动方向＝年份递增方向＝行程方向。
+   * 光点只落在当前生长进度以内，未画出的路段不会有光点提前跑出去。 */
+  var FLOW_MS = 11000;      /* 单个光点走完全程所需时长，越大越缓 */
+  var flowPhase = 0, flowLast = 0, flowPaintAt = 0, flowRaf = null;
+
+  function distPlane(a, b, kx) {
+    var dx = (b[0] - a[0]) * kx, dy = b[1] - a[1];
+    return Math.sqrt(dx * dx + dy * dy) || 1e-6;
+  }
+
+  /* 各诗人相位错开，避免全图光点整齐划一像节拍器 */
+  function phaseSeed(id) {
+    var s = String(id), h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return (h % 997) / 997;
+  }
+
+  /* #RRGGBB → rgba()，给光点晕圈上诗人主色 */
+  function hexA(hex, a) {
+    var s = String(hex || "#e8dcc0").replace("#", "");
+    if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
+    var n = parseInt(s, 16);
+    if (isNaN(n)) n = 0xe8dcc0;
+    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+  }
+
+  /* 按弧长在曲线上定位：cum 单调递增，二分后线性插值 */
+  function pointAtLen(path, s) {
+    var cum = path.cum, coords = path.coords;
+    if (s <= 0) return coords[0];
+    var hi = cum.length - 1;
+    if (s >= cum[hi]) return coords[hi];
+    var lo = 0;
+    while (hi - lo > 1) {
+      var mid = (lo + hi) >> 1;
+      if (cum[mid] <= s) lo = mid; else hi = mid;
+    }
+    var span = cum[hi] - cum[lo] || 1e-6;
+    var f = (s - cum[lo]) / span;
+    var a = coords[lo], b = coords[hi];
+    return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+  }
+
+  function flowFC(phase, t) {
+    var paths = buildRoutes(t).paths || [];
+    var keep = (t === undefined || t > 1) ? 1 : (t < 0 ? 0 : t);
+    var z = (map && ready) ? map.getZoom() : 5;
+    /* 间距以度数计，近景加密；上限 12 个，防止密集线路糊成一条亮带 */
+    var gap = z < 4.6 ? 6.0 : z < 6 ? 3.8 : z < 7.5 ? 2.7 : 2.0;
+    var feats = [];
+    for (var i = 0; i < paths.length; i++) {
+      var p = paths[i];
+      var live = p.total * keep;
+      if (live < 0.4) continue;
+      var n = Math.round(live / gap) || 1;
+      if (n > 12) n = 12;
+      for (var k = 0; k < n; k++) {
+        var u = (k / n + phase + p.off) % 1;
+        feats.push({
+          type: "Feature",
+          properties: {
+            icon: p.icon,
+            /* 端点附近减淡：光点进出站点时不突兀 */
+            op: 0.42 + 0.58 * Math.min(1, Math.min(u, 1 - u) * 4.4)
+          },
+          geometry: { type: "Point", coordinates: pointAtLen(p, u * live) }
+        });
+      }
+    }
+    return { type: "FeatureCollection", features: feats };
+  }
+
+  function flowStep(ts) {
+    flowRaf = requestAnimationFrame(flowStep);
+    if (!map || !ready || !state.showRoute) { flowLast = ts; return; }
+    /* 拖动/缩放中跳过：此时逐帧改源纯属浪费，停下立刻续上 */
+    if (map.isMoving() || map.isZooming()) { flowLast = ts; return; }
+    if (ts - flowPaintAt < 40) return;   /* 25fps 足够顺滑，setData 次数减半 */
+    flowPaintAt = ts;
+    var dt = flowLast ? ts - flowLast : 40;
+    flowLast = ts;
+    if (dt > 160) dt = 160;
+    flowPhase = (flowPhase + dt / FLOW_MS) % 1;
+    if (map.getSource("route-flow")) map.getSource("route-flow").setData(flowFC(flowPhase, state.grow));
+  }
+
+  function startFlow() {
+    if (flowRaf) return;
+    flowRaf = requestAnimationFrame(flowStep);
   }
 
   /* 每站诗词数缓存：dotFC 在生长动画里可能逐帧调用，不能每次重算诗库匹配 */
@@ -601,6 +702,7 @@
       fitHome();
       refresh();
       syncMarkers();
+      startFlow();
     });
     map.on("error", function () { /* 静默 */ });
     map.on("movestart", function () { applyMoveLite(true); tooltipEl.hidden = true; });
@@ -634,6 +736,7 @@
     map.addSource("zhou", { type: "geojson", data: zhouFC(), tolerance: 0.2 });
     map.addSource("route", { type: "geojson", data: emptyFC(), tolerance: 0.5, lineMetrics: true });
     map.addSource("route-seg", { type: "geojson", data: emptyFC(), tolerance: 0.5 });
+    map.addSource("route-flow", { type: "geojson", data: emptyFC() });
     map.addSource("tip", { type: "geojson", data: emptyFC() });
     map.addSource("dot", { type: "geojson", data: emptyFC() });
     map.addSource("frame", {
@@ -685,6 +788,22 @@
         g.fillStyle = "rgba(255,255,255,.94)"; g.fill();
       }), { pixelRatio: 2 });
     }
+    /* 流动光点贴图：一位诗人一张，暖白硬核 + 本人主色外晕，逐帧只换位置不换图 */
+    DATA.poets.forEach(function (p) {
+      var key = "flow-" + p.id;
+      if (map.hasImage(key)) return;
+      var col = p.color;
+      map.addImage(key, make(24, function (g) {
+        var grd = g.createRadialGradient(12, 12, 0.4, 12, 12, 11);
+        grd.addColorStop(0, "rgba(255,255,255,1)");
+        grd.addColorStop(0.30, "rgba(255,253,246,.97)");
+        grd.addColorStop(0.52, hexA(col, 0.90));
+        grd.addColorStop(0.82, hexA(col, 0.28));
+        grd.addColorStop(1, hexA(col, 0));
+        g.fillStyle = grd;
+        g.beginPath(); g.arc(12, 12, 11.4, 0, Math.PI * 2); g.fill();
+      }), { pixelRatio: 2 });
+    });
   }
 
   function addLayers() {
@@ -870,6 +989,17 @@
       }
     });
     map.addLayer({
+      /* 轨迹流动光点：沿弧线由起点流向终点，流动方向即行程方向 */
+      id: "route-flow", type: "symbol", source: "route-flow",
+      layout: {
+        "icon-image": ["get", "icon"],
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 3.5, 0.8, 6, 1.0, 9, 1.3],
+        "icon-allow-overlap": true,
+        "icon-ignore-placement": true
+      },
+      paint: { "icon-opacity": ["get", "op"] }
+    });
+    map.addLayer({
       id: "route-arrow", type: "symbol", source: "route",
       layout: {
         "symbol-placement": "line",
@@ -1042,7 +1172,7 @@
     if (map.getSource("route-seg")) map.getSource("route-seg").setData(segFC(state.grow));
     if (map.getSource("tip")) map.getSource("tip").setData(tipFC(state.grow));
     if (map.getSource("dot")) map.getSource("dot").setData(dotFC(state.grow));
-    ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-arrow", "route-tip", "route-hit"].forEach(function (id) {
+    ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-flow", "route-arrow", "route-tip", "route-hit"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRoute ? "visible" : "none");
     });
     if (map.getLayer("grid-line")) map.setLayoutProperty("grid-line", "visibility", state.showGrid ? "visible" : "none");
@@ -1344,6 +1474,10 @@
     if (map.getLayer("route-sheen")) {
       map.setLayoutProperty("route-sheen", "visibility", (state.showRoute && z >= 4.2) ? "visible" : "none");
     }
+    /* 光点：太远的比例尺下线路挤成一团，光点只会变成噪点，故 4.0 以下不显示 */
+    if (map.getLayer("route-flow")) {
+      map.setLayoutProperty("route-flow", "visibility", (state.showRoute && z >= 4.0) ? "visible" : "none");
+    }
     /* 河网分级：远景只留大河大湖，近景放出支流与小湖，避免顶点爆炸 */
     var kLimit = z < 3.2 ? 2 : z < 4.2 ? 3 : z < 5.5 ? 5 : z < 7 ? 7 : 9;
     ["river-fill", "river-casing", "lake-fill", "lake-line"].forEach(function (id) {
@@ -1367,7 +1501,7 @@
       }
     });
     if (on) {
-      ["route-glow", "route-sheen", "dot-poem-glow"].forEach(function (id) {
+      ["route-glow", "route-sheen", "route-flow", "dot-poem-glow"].forEach(function (id) {
         if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
       });
     } else {
