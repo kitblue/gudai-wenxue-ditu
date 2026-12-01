@@ -90,15 +90,16 @@
     from: DATA.range[0],
     to: DATA.range[1],
     onlyRange: true,
-    showRoute: true,
-    showSat: false,
+    showRoute: false,
     showLabels: true,
     showGrid: true,
     showRivers: true,
     showTang: true,
     playing: false,
     timer: null,
-    base: "ink",
+    base: "ink",      /* 底图：ink/celadon/ochre/paper/sat */
+    skin: "ink",      /* 最近一次使用的纸本皮肤，卫星模式下沿用其配色 */
+    adminDyn: "唐",   /* 当前行政区划朝代：唐 / 宋，由可见诗人朝代自动推断 */
     grow: 1
   };
 
@@ -140,19 +141,28 @@
     return { type: "FeatureCollection", features: out };
   }
 
-  /* ---------- 唐代行政区划（示意）：今省 → 唐道 ---------- */
-  var TANG = window.TANGSHI_TANG || { dao: [], prov: {}, zhou: [] };
+  /* ---------- 古代行政区划（示意）：今省 → 唐道 / 宋路 ---------- */
+  var TANG = window.TANGSHI_TANG || { note: "", dao: [], prov: {}, zhou: [] };
+  var SONG = window.TANGSHI_SONG || { note: "", dao: [], prov: {}, zhou: [] };
+  var ADMIN = {
+    "唐": { key: "唐", label: "十五道", set: TANG },
+    "宋": { key: "宋", label: "二十四路", set: SONG }
+  };
+
+  function adminSet() { return (ADMIN[state.adminDyn] || ADMIN["唐"]).set; }
+  function adminLabel() { var a = ADMIN[state.adminDyn] || ADMIN["唐"]; return a.key + " · " + a.label; }
 
   function daoOf(provName) {
-    return TANG.prov[provName] || "";
+    return adminSet().prov[provName] || "";
   }
 
   function daoFC() {
     var out = [];
+    var set = adminSet();
     GEO.forEach(function (prov) {
       var d = daoOf(prov.n);
       var hit = null;
-      TANG.dao.forEach(function (x) { if (x.n === d) hit = x; });
+      set.dao.forEach(function (x) { if (x.n === d) hit = x; });
       if (!hit) return;
       var c = hit.c;
       out.push({
@@ -166,7 +176,7 @@
 
   function zhouFC() {
     var out = [];
-    TANG.zhou.forEach(function (z) {
+    adminSet().zhou.forEach(function (z) {
       out.push({
         type: "Feature",
         properties: { n: z.n, m: z.m || "" },
@@ -174,6 +184,21 @@
       });
     });
     return { type: "FeatureCollection", features: out };
+  }
+
+  /* 按可见人物朝代的自动判定：人物朝代单一则直接采用；
+     唐宋混选时以行迹年份落在 960 年前后的多寡为准；再无依据则看年份区间中点。 */
+  function computeAdminDyn(list) {
+    var nTang = 0, nSong = 0, yTang = 0, ySong = 0;
+    list.forEach(function (p) {
+      if ((p.dynasty || "唐").indexOf("宋") >= 0) nSong++; else nTang++;
+      p.stops.forEach(function (st) { if (st.year >= 960) ySong++; else yTang++; });
+    });
+    if (nSong && !nTang) return "宋";
+    if (nTang && !nSong) return "唐";
+    if (ySong !== yTang) return ySong > yTang ? "宋" : "唐";
+    if (nSong !== nTang) return nSong > nTang ? "宋" : "唐";
+    return ((state.from + state.to) / 2 >= 960) ? "宋" : "唐";
   }
 
   /* ---------- 地形分区（示意多边形，用于陆地分层设色） ---------- */
@@ -769,9 +794,11 @@
 
   /* 卫星模式开关：影像铺底时，纸面底色、晕渲底图、地形分区与雾状山影退场，
    * 唐制分区只留极淡填色，河网、标注、轨迹照常叠加。 */
+  function satOn() { return state.base === "sat"; }
+
   function applySatVisibility() {
     if (!map || !ready) return;
-    var on = !!state.showSat;
+    var on = satOn();
     var vis = function (id, v) { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", v ? "visible" : "none"); };
     vis("sat-img", on);
     vis("terrain", !on);
@@ -783,8 +810,32 @@
     if (map.getLayer("bg")) map.setPaintProperty("bg", "background-color", on ? "#05090d" : skin.sea);
     if (map.getLayer("geo-fill")) {
       map.setPaintProperty("geo-fill", "fill-opacity",
-        on ? (state.showTang ? 0.20 : 0.08) : (state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16));
+        on ? (state.showTang ? 0.14 : 0.05) : (state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16));
     }
+
+    /* 古代行政区划适配卫星影像：影像底色深且杂，纸本深线几乎不可见。
+       界线改暖金实线并加粗，填色压淡，州府点改亮描边，标注转浅色（见 CSS .sat 规则）。 */
+    if (on) {
+      if (map.getLayer("geo-line")) {
+        map.setPaintProperty("geo-line", "line-color", state.showTang ? "#ffd27a" : "#d9c8a8");
+        map.setPaintProperty("geo-line", "line-opacity", state.showTang ? 0.92 : 0.72);
+        map.setPaintProperty("geo-line", "line-width", state.showTang ? 2.1 : 1.4);
+      }
+      if (map.getLayer("prov-line")) {
+        map.setPaintProperty("prov-line", "line-color", "#ffffff");
+        map.setPaintProperty("prov-line", "line-opacity", 0.16);
+        map.setPaintProperty("prov-line", "line-width", 1.1);
+      }
+      if (map.getLayer("jd-line")) {
+        map.setPaintProperty("jd-line", "line-color", "#ffe0a8");
+        map.setPaintProperty("jd-line", "line-opacity", 0.9);
+      }
+      if (map.getLayer("zhou-dot")) {
+        map.setPaintProperty("zhou-dot", "circle-stroke-color", "#fff2cf");
+        map.setPaintProperty("zhou-dot", "circle-stroke-opacity", state.showTang ? 0.95 : 0);
+      }
+    }
+    if (mapShell) mapShell.classList.toggle("sat", on);
   }
 
   function addSources() {
@@ -1111,15 +1162,18 @@
 
   function applySkin() {
     if (!map || !ready) return;
+    /* 卫星影像是底图选项之一，此时纸本配色沿用上次所选皮肤，用于界线/河网/标注取色 */
+    var baseId = satOn() ? state.skin : state.base;
     var found = null;
-    SKINS.forEach(function (x) { if (x.id === state.base) found = x; });
+    SKINS.forEach(function (x) { if (x.id === baseId) found = x; });
     skin = found || SKINS[0];
+    if (!satOn()) state.skin = skin.id;
     var set = function (id, k, v) { if (map.getLayer(id)) map.setPaintProperty(id, k, v); };
     set("bg", "background-color", skin.sea);
     set("paper-fill", "fill-color", skin.paper);
-    /* 唐制：陆块按十五道填色；现代：整体一色 */
+    /* 古代分区：陆块按当前朝代的道/路填色；现代：整体一色 */
     var daoKeys = [], daoVals = [];
-    TANG.dao.forEach(function (d, i) {
+    adminSet().dao.forEach(function (d, i) {
       daoKeys.push(d.n);
       daoVals.push(d.out ? skin.daoOut : skin.daoPal[i % skin.daoPal.length]);
     });
@@ -1149,8 +1203,8 @@
     ensureNineDash();
     set("jd-line", "line-color", skin.adminEdge);
     set("prov-line", "line-color", skin.adminEdge);
-    /* 唐模式下现代省界退为极淡底纹，避免与开元十五道争主次 */
-    set("prov-line", "line-opacity", state.showTang ? (skin.light ? 0.12 : 0.16) : (skin.light ? 0.42 : 0.5));
+    /* 显示古代行政区划时，现代省界仅作淡底纹但仍可见（名称一律保留显示） */
+    set("prov-line", "line-opacity", state.showTang ? (skin.light ? 0.26 : 0.3) : (skin.light ? 0.42 : 0.5));
     var shellEl = document.querySelector(".map-shell");
     if (shellEl) {
       shellEl.style.setProperty("--c-admin", skin.admin);
@@ -1199,12 +1253,31 @@
     ["lake-fill", "lake-line", "river-casing", "river-fill"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRivers ? "visible" : "none");
     });
+    syncAdminDyn();
     updateStat();
     syncMarkers();
     tuneZoom();
     drawLegend();
     drawReadout();
     drawTimeline();
+  }
+
+  /* 按当前可见诗人朝代切换古代行政区划（唐道 / 宋路），切换后重灌道名、州府与分区填色 */
+  function syncAdminDyn() {
+    var next = computeAdminDyn(visiblePoets());
+    var hintEl = $("adminHint");
+    if (next !== state.adminDyn) {
+      state.adminDyn = next;
+      if (map.getSource("geo")) map.getSource("geo").setData(geoFC());
+      if (map.getSource("dao")) map.getSource("dao").setData(daoFC());
+      if (map.getSource("zhou")) map.getSource("zhou").setData(zhouFC());
+      applySkin();
+    }
+    if (hintEl) {
+      var a = ADMIN[state.adminDyn] || ADMIN["唐"];
+      hintEl.textContent = "当前按「" + a.key + " · " + a.label + "」着色" +
+        (state.showTang ? "（显示中）" : "（已关闭，可勾选上方开关）") + "。";
+    }
   }
 
   function updateStat() {
@@ -1300,6 +1373,14 @@
     { n: "北固山", lon: 119.45, lat: 32.2 }
   ];
 
+  /* 把地点、山川、行政区名归一为去重用的核心名：去箭头与括号注、去行政后缀 */
+  function coreName(n) {
+    var s = String(n || "").replace(/^▲\s*/, "");
+    s = s.replace(/（[^）]*）|\([^)]*\)/g, "");
+    s = s.replace(/(维吾尔|壮族|回族|特别行政区|自治区|省|市|府|州|路|道|县|郡|军|京)$/, "");
+    return s || String(n || "").trim();
+  }
+
   function shortProv(n) {
     return (n || "").replace(/维吾尔|壮族|回族|特别行政区|自治区|省|市|特别/g, "") || "";
   }
@@ -1322,33 +1403,42 @@
   }
 
   /* 山川湖海／行政区标注：按缩放分级放出，远景观轮廓、近景观细名 */
-  function geoLabelSpecs() {
+  function geoLabelSpecs(skip) {
     var out = [];
     if (!map || !ready || !state.showLabels) return out;
     var z = map.getZoom();
+    var shown = {};
+    if (skip) { Object.keys(skip).forEach(function (k) { shown[k] = 1; }); }
+    /* 同一地名只出一处标注：地点、山川、行政区（含古今同名）归一后去重 */
+    function push(sp) {
+      var k = coreName(sp.text || sp.place);
+      if (!k || shown[k]) return;
+      shown[k] = 1;
+      out.push(sp);
+    }
     if (z >= 2.2 && state.showTang) {
-      /* 唐制模式：以十五道与州府名为行政标注，现代省名让位 */
-      TANG.dao.forEach(function (d) {
-        out.push({
+      /* 古代行政区模式：以道/路名与州府名为主，现代省名保留但压低字号 */
+      adminSet().dao.forEach(function (d) {
+        push({
           place: "@d:" + d.n, lon: d.c[0], lat: d.c[1], text: d.n,
           cls: d.out ? "lbl-dao-out" : "lbl-dao", anchor: "center"
         });
       });
       if (z < 6 && state.showRivers) {
         SEA_LABELS.forEach(function (s) {
-          out.push({ place: "@s:" + s.n, lon: s.lon, lat: s.lat, text: s.n, cls: "lbl-sea", anchor: "center" });
+          push({ place: "@s:" + s.n, lon: s.lon, lat: s.lat, text: s.n, cls: "lbl-sea", anchor: "center" });
         });
       }
       if (z >= 4.2) {
-        TANG.zhou.forEach(function (zz) {
-          out.push({
+        adminSet().zhou.forEach(function (zz) {
+          push({
             place: "@z:" + zz.n, lon: zz.p[0], lat: zz.p[1], text: zz.n,
             cls: "lbl-zhou", anchor: "center"
           });
         });
       }
     }
-    if (z >= 2.2 && !state.showTang) {
+    if (z >= 2.2) {
       var provs = [];
       GEO.forEach(function (prov) {
         var rings = prov.r || [], best = null, bestA = -1;
@@ -1366,35 +1456,37 @@
         provs.sort(function (a, b) { return b.area - a.area; });
         provs = provs.slice(0, 18);
       }
-      /* 唐制模式下以十五道名为主，现代省名退场，避免两套行政名混排 */
-      if (!state.showTang) {
-        provs.forEach(function (q) {
-          out.push({ place: "@p:" + q.nm, lon: q.c[0], lat: q.c[1], text: q.nm, cls: "lbl-admin", anchor: "center" });
+      /* 现代省名始终显示，古代行政区模式下也保留，只压低字号让古代道/路名居前；
+         古今同名（如河南府与河南省）经 coreName 归一后只出一次。 */
+      provs.forEach(function (q) {
+        push({
+          place: "@p:" + q.nm, lon: q.c[0], lat: q.c[1], text: q.nm,
+          cls: state.showTang ? "lbl-admin lbl-admin-dim" : "lbl-admin", anchor: "center"
         });
-      }
+      });
       if (z < 6 && state.showRivers) {
         SEA_LABELS.forEach(function (s) {
-          out.push({ place: "@s:" + s.n, lon: s.lon, lat: s.lat, text: s.n, cls: "lbl-sea", anchor: "center" });
+          push({ place: "@s:" + s.n, lon: s.lon, lat: s.lat, text: s.n, cls: "lbl-sea", anchor: "center" });
         });
       }
     }
     if (z >= 2.9) {
       RANGES.forEach(function (r) {
         var mid = r.pts[Math.floor(r.pts.length / 2)];
-        out.push({ place: "@m:" + r.n, lon: mid[0], lat: mid[1], text: r.n, cls: "lbl-range", anchor: "center" });
+        push({ place: "@m:" + r.n, lon: mid[0], lat: mid[1], text: r.n, cls: "lbl-range", anchor: "center" });
       });
     }
     if (z >= 3.1 && state.showRivers) {
       RIVER_LABELS.forEach(function (r) {
-        out.push({ place: "@w:" + r.n, lon: r.lon, lat: r.lat, text: r.n, cls: "lbl-water", anchor: "center" });
+        push({ place: "@w:" + r.n, lon: r.lon, lat: r.lat, text: r.n, cls: "lbl-water", anchor: "center" });
       });
       LAKE_LABELS.forEach(function (l) {
-        out.push({ place: "@l:" + l.n, lon: l.lon, lat: l.lat, text: l.n, cls: "lbl-water", anchor: "center" });
+        push({ place: "@l:" + l.n, lon: l.lon, lat: l.lat, text: l.n, cls: "lbl-water", anchor: "center" });
       });
     }
     if (z >= 3.6) {
       PEAK_LABELS.forEach(function (k) {
-        out.push({ place: "@k:" + k.n, lon: k.lon, lat: k.lat, text: "▲ " + k.n, cls: "lbl-peak", anchor: "center" });
+        push({ place: "@k:" + k.n, lon: k.lon, lat: k.lat, text: "▲ " + k.n, cls: "lbl-peak", anchor: "center" });
       });
     }
     return out;
@@ -1450,7 +1542,11 @@
   /* 只做差集增删，已存在的地名仅移动坐标——缩放/平移时不再整体重建 DOM */
   function syncMarkers() {
     if (!map || !ready) return;
-    var specs = markerSpecs().concat(geoLabelSpecs());
+    /* 行迹地点优先占位，山河与行政名与地点同名时不再重复出标注 */
+    var base = markerSpecs();
+    var used = {};
+    base.forEach(function (sp) { var k = coreName(sp.text || sp.place); if (k) used[k] = 1; });
+    var specs = base.concat(geoLabelSpecs(used));
     var keep = {};
     specs.forEach(function (sp) {
       keep[sp.place] = 1;
@@ -1478,7 +1574,8 @@
       map.setLayoutProperty("dot-poem-glow", "visibility", z >= 3.6 ? "visible" : "none");
     }
     if (map.getLayer("prov-line")) {
-      map.setPaintProperty("prov-line", "line-opacity", z < 3 ? 0.34 : (z >= 6 ? 0.6 : 0.46));
+      /* 卫星影像底图下省界由 applySatVisibility 统一给白色细线，此处不再按缩放改写 */
+      if (!satOn()) map.setPaintProperty("prov-line", "line-opacity", z < 3 ? 0.34 : (z >= 6 ? 0.6 : 0.46));
     }
     if (map.getLayer("range-line")) {
       map.setPaintProperty("range-line", "line-opacity", z < 3.2 ? 0.5 : (z >= 6 ? 0.92 : 0.72));
@@ -1878,6 +1975,12 @@
       if (b.id === state.base) o.selected = true;
       sel.appendChild(o);
     });
+    /* 卫星影像与纸本底图并列，作为同一个下拉里的一个选项，不再叠加开关 */
+    var satOpt = document.createElement("option");
+    satOpt.value = "sat";
+    satOpt.textContent = "卫星影像（在线 · Esri World Imagery）";
+    if (state.base === "sat") satOpt.selected = true;
+    sel.appendChild(satOpt);
   }
 
   function bindControls() {
@@ -1913,16 +2016,17 @@
         refresh();
       });
     }
-    if ($("showSat")) {
-      $("showSat").addEventListener("change", function (e) {
-        state.showSat = e.target.checked;
-        applySkin();
-      });
-    }
-
     $("baseSelect").addEventListener("change", function (e) {
-      state.base = e.target.value;
+      var v = e.target.value;
+      if (v === "sat") {
+        state.base = "sat";
+        ensureSatLayer();
+      } else {
+        state.base = v;
+        state.skin = v;
+      }
       applySkin();
+      refresh();
     });
 
     var searchEl = $("poetSearch");
@@ -2314,22 +2418,22 @@
     state.from = DATA.range[0];
     state.to = DATA.range[1];
     state.onlyRange = true;
-    state.showRoute = true;
+    state.showRoute = false;
     state.showLabels = true;
     state.showGrid = true;
     state.showRivers = true;
     state.base = "ink";
-    state.showSat = false;
+    state.skin = "ink";
+    state.adminDyn = "唐";
     DATA.poets.forEach(function (p) { state.sel[p.id] = true; });
     $("rangeFrom").value = state.from;
     $("rangeTo").value = state.to;
     $("onlySelectedRange").checked = true;
-    $("showRoute").checked = true;
+    $("showRoute").checked = false;
     $("showLabels").checked = true;
     $("showGrid").checked = true;
     $("showRivers").checked = true;
     if ($("showTang")) $("showTang").checked = state.showTang;
-    if ($("showSat")) $("showSat").checked = false;
     $("baseSelect").value = state.base;
     refreshList();
     if (map && ready) { applySkin(); fitHome(); }

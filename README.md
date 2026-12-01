@@ -9,28 +9,33 @@ AIGC:
     ReservedCode2: s5r+jN8o1hBL6MoPJASeTGlWXCoCyDqkBWDlS+3XpRuK6yw2QzQaseznBwV+CxwrCPdRSkJfHYrG/puFNpLWUGa2Zb4oV+JBDTZlwkZah6VuC07U/nbccPSGWS/lgbBTYy6m5LJo0lCKx2E05HdkmFVWQRXm3GxQxlsYUiC4LkT+btNSQJcpDO5Y2Js=
 ---
 
-# 唐宋诗人编年足迹地图 · 离线版
+# 唐宋诗人·词人编年足迹地图 · 唐道宋路 · 离线版
 
-纯前端静态站点，无后端、无第三方库、无网络请求，双击 `index.html` 即可离线运行。
+纯前端静态站点，无后端、无第三方库；默认离线运行，双击 `index.html` 即可打开，仅在选择「卫星影像」底图时才联网取瓦片。
+
+收录唐、宋两代 37 位诗人与词人（唐 21 / 宋 16），共 314 个编年行迹站点，跨 689—1285 年。行政背景随当前可见人物的朝代自动切换：唐代显示十五道，宋代显示北宋二十四路；现代省界与省名始终保留，只压低为次级参考。底图在侧栏下拉中选择——四套纸本底图（墨本·青黛、青绿·山水、赭石·旧图、素纸·浅赭）之外另列一路卫星影像。
 
 ## 一、快速开始
 
 1. 解压 `tangshi-map-web.zip` 到任意目录。
 2. 双击 `index.html`，用 Chrome / Edge / Firefox 打开。
 3. 左侧选择诗人、拖动年份区间、点击「▶ 按年推进」观看行迹随时间展开。
+4. 底图在「底图」下拉里切换，纸本四款 + 卫星影像；「显示」面板默认收起，展开后可开轨迹、标注、网格、河网与古代行政区划。
 
 ## 二、功能
 
 | 模块 | 说明 |
 | --- | --- |
-| 诗人多选 | 28 位唐宋诗人（唐：王勃、贺知章、宋之问、沈佺期、陈子昂、张九龄、王之涣、孟浩然、王昌龄、王维、李颀、刘长卿、岑参、李白、杜甫、韦应物、高适、白居易、柳宗元、李商隐、杜牧；宋：范仲淹、欧阳修、王安石、苏轼、李清照、陆游、辛弃疾），可全选 / 清空 |
+| 诗人多选 | 37 位唐宋诗人与词人（唐 21：王勃、贺知章、宋之问、沈佺期、陈子昂、张九龄、王之涣、孟浩然、王昌龄、王维、李颀、刘长卿、岑参、李白、杜甫、韦应物、高适、白居易、柳宗元、李商隐、杜牧；宋 16：范仲淹、欧阳修、王安石、苏轼、李清照、陆游、辛弃疾、柳永、晏殊、晏几道、秦观、周邦彦、贺铸、姜夔、张孝祥、范成大），可全选 / 清空 |
 | 年份区间 | 689—1285 年双滑块（覆盖全部诗人行迹，含初唐至南宋末），勾选「仅显示区间内点位」后按年过滤行迹 |
 | 足迹连线 | 按年份顺序以虚线连接同一诗人的行迹站点 |
 | 地图交互 | 滚轮缩放（以光标为锚点）、拖拽平移、点位悬停浮出提示、点击打开详情弹窗 |
 | 弹窗详情 | 年份、今地名、事略、相关诗作原文、诗人小传；弹窗内「此地诗词」按钮按同一地点聚合该地全部诗作 |
 | 地点聚合 | `placeIndex` 按「省＋今地名」归并所有诗人行迹，点任一点位即可跳看某地全部作品，用「← 返回该次行迹」回到单人视图 |
 | 时间轴 | 底部横轴按年份铺排每位诗人的生卒跨度与全部行迹刻度，点击刻度直接跳转详情 |
-| 图层开关 | 经纬网格（含北回归线）、河网湖泊（Natural Earth 1:10m，517 河 / 263 湖）、地名 / 山川 / 行政区标注 |
+| 图层开关 | 经纬网格（含北回归线）、河网湖泊（Natural Earth 1:10m，517 河 / 263 湖）、地名 / 山川 / 行政区标注；标注按名称归一后去重，同一名称只出一次 |
+| 底图选择 | 侧栏「底图」下拉：四套纸本底图 + 卫星影像（Esri World Imagery，选中时才联网）；选择卫星时纸本配色沿用上次所选皮肤 |
+| 行政背景 | 「古代行政区划」开关控制，唐道 / 宋路随可见人物朝代自动切换：单朝代直接采用，唐宋混选时按 960 年前后点位多寡与年份中点判定；现代省界省名始终保留 |
 
 ## 三、目录结构
 
@@ -40,12 +45,19 @@ tangshi-map-web/
 ├─ css/style.css       暗色国风主题样式
 └─ js/
    ├─ geo.js           省级边界底图数据（window.TANGSHI_GEO）
+   ├─ water.js         河网湖泊数据（Natural Earth 1:10m）
+   ├─ regions.js       山脉 / 盆地 / 高原等面状地理单元
+   ├─ tangdao.js       唐代行政区划示意层·十五道（window.TANGSHI_TANG）
+   ├─ songdao.js       宋代行政区划示意层·北宋二十四路（window.TANGSHI_SONG）
    ├─ data.js          诗人编年行迹数据·首批 8 位（window.TANGSHI_DATA）
    ├─ data2.js         扩充数据：孟浩然、王昌龄
    ├─ data3.js         扩充数据：柳宗元、李商隐
    ├─ data4.js         扩充数据：杜牧、范仲淹
    ├─ data5.js         扩充数据：欧阳修、王安石
-   ├─ data6.js — data11.js   扩充数据：初盛唐诸家等（合计 28 位诗人）
+   ├─ data6.js — data11.js   扩充数据：初盛唐诸家等（合计 28 位）
+   ├─ data12.js        扩充数据：宋代词人 9 位（柳永、晏殊、晏几道、秦观、周邦彦、贺铸、姜夔、张孝祥、范成大）
+   ├─ cbdb.js          CBDB / CHGIS 补点：六位重点诗人站点
+   ├─ trans.js         干支纪年换算
    └─ app.js           投影、渲染与交互逻辑
 ```
 
@@ -354,3 +366,58 @@ CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biogr
 
 ### 4. 遗留（非本轮引入）
 - 与第十五章一致：`region-fill`、`range-haze-1/2` 因 `beforeId: "range-line"` 早于目标图层创建，实际仍未渲染。
+
+
+## 十七、本轮改动：底图并入下拉、唐道宋路自适应与标注去重（v1.8.0）
+
+### 1. 卫星影像改为底图选项
+- 删除「显示」里的 `showSat` 勾选框，卫星不再叠加。`state.showSat` 移除，新增 `state.skin` 记录上一次所选纸本皮肤。
+- `buildBaseSelect()` 在四个 `SKINS` 之后追加 `sat` 选项：`卫星影像（在线 · Esri World Imagery）`；`state.base` 直取 `ink / celadon / ochre / paper / sat`。
+- `applySatVisibility()` 的判定由 `state.showSat` 改为 `satOn()`（即 `state.base === "sat"`）；`applySkin()` 在卫星状态改用 `state.skin` 作为配色来源，选中卫星时同时 `ensureSatLayer()` 按需建层。
+- 切回纸本底图时同步把 `state.skin` 设为该皮肤，卫星期间不覆写皮肤记忆。
+
+### 2. 显示设置默认折叠
+- 「显示」面板由 `<section class="panel">` 改为 `<details class="panel panel-fold">`，不带 `open`，默认收起；`<summary>` 内保留 `h2` 标题。
+- CSS 增加 `.panel-fold>summary` 光标、隐藏原生三角、金色箭头 `::after`、标题横线与展开态间距，收起时只露一行标题。
+
+### 3. 现代省名不再隐藏
+- `geoLabelSpecs()` 中现代省名的生成条件由 `z >= 2.2 && !state.showTang` 改为 `z >= 2.2`：开启古代行政区划时省名照常显示。
+- 此时省名改用 `lbl-admin lbl-admin-dim`（11px、字距 2px、半透明），与金色道/路名形成主次；省界线不透明度由 0.12/0.16 提到 0.26/0.3，作为淡底纹而非消失。
+
+### 4. 古代行政区划适配卫星底图
+- `applySatVisibility()` 在卫星状态下重设描边色：`geo-line` 转暖金 `#ffd27a`、width 2.1、opacity 0.92；`prov-line` 转半透明白、opacity 0.16；`jd-line` 转 `#ffe0a8`；`zhou-dot` 描边转 `#fff2cf`。
+- `geo-fill` 透明度在卫星下压到 0.14（古代分区）/ 0.05（现代整体），保证影像地貌可读。
+- `tuneZoom()` 的 `prov-line` 缩放透明度改为 `satOn()` 时跳过，避免缩放覆盖卫星白色细线设置。
+- 地图容器加 `.sat` class，CSS 下 `.map-label` 转浅字深描边，道/路名用 `#ffd68a`，水系浅蓝、山脉浅绿、山峰浅赭。
+
+### 5. 标注去重：古今同名与地点/山川/行政区重复只显一次
+- 新增 `coreName(n)`：剥去前缀「▲」与括号注释，再逐段剥离 `维吾尔/壮族/回族/特别行政区/自治区/省/市/府/州/路/道/县/郡/军/京` 等后缀。
+- `geoLabelSpecs(skip)` 内置 `shown` 表，所有标注（道/路名、州府、现代省名、海、山脉、河湖、山峰）统一经 `push()` 出口按 `coreName` 去重。
+- `syncMarkers()` 先取 `markerSpecs()`（行迹地点，优先级最高）并登记其核心名，再把该表作为 `skip` 传入 `geoLabelSpecs()`：地点名先占位，同名的山川与行政区名不再重复输出。
+
+### 6. 新增宋代词人与宋路行政区
+- 新增 `js/songdao.js`：`window.TANGSHI_SONG = { note, dao, prov, zhou }`，含北宋宣和二十四路、辽/西夏/吐蕃/大理/西州回鹘等非宋辖域、今省到路的归属映射与 36 个州府治所。
+- 新增 `js/data12.js`：IIFE 追加 9 位宋代词人（柳永、晏殊、晏几道、秦观、周邦彦、贺铸、姜夔、张孝祥、范成大），人物总数 28 → 37（唐 21 / 宋 16），站点 240 → 314。
+- `app.js` 把原 `TANG` 单层扩展为 `ADMIN = { 唐: {label:"十五道", set:TANG}, 宋: {label:"二十四路", set:SONG} }`，`daoOf()` / `daoFC()` / `zhouFC()` / 分区填色统一走 `adminSet()`。
+- 新增 `computeAdminDyn(list)` 与 `syncAdminDyn()`：按可见人物朝代自动定朝代——单朝代直接采用；唐宋混选时比较 960 年前后站点数；再退化到年份区间中点。切换时重灌 `geo / dao / zhou` 三个 source 并刷新 `#adminHint`（当前按「唐 · 十五道」/「宋 · 二十四路」着色）。
+
+### 7. 默认不勾选人物轨迹
+- `state.showRoute` 改为 `false`，`index.html` 的 `showRoute` 去掉 `checked`，`resetView()` 同步改为 `false`。
+- 默认状态下 `route-*` 全族图层为 `none`，`flowStep()` 因 `!state.showRoute` 跳过动画，不产生额外计算。
+
+### 8. 标题与介绍
+- 页面 `<title>`：`唐宋诗人·词人编年足迹地图 · 唐道宋路 · 离线版`；顶部 `h1` 与 README 标题同步为「唐宋诗人·词人编年足迹地图」。
+- 副标题改为「唐道宋路 · 干支纪年 · 行迹轨迹 · 诗词对照」；页脚补「唐道、宋路均为示意性分区，按今省域近似归属」与「卫星底图在下拉中选择，仅选择时在线加载」。
+
+### 9. 验证
+- 语法：`node --check` 对 `js/app.js`、`js/songdao.js`、`js/data12.js` 均通过；浏览器控制台除 favicon 404 外无报错。
+- 控件：`#baseSelect` 选项 5 个（ink / celadon / ochre / paper / sat），初始 `ink`；显示面板 `details.open === false`；`#showRoute.checked === false`；`#showSat` 已不存在。
+- 轨迹：默认 `route-line`、`route-flow` 均 `visibility=none`；勾选后 `route-line=visible`，`route-flow` 待放大于 z 4.0 显示（`route-flow` 源要素 5058）。
+- 卫星：`sat-img=visible`、`bg=#05090d`、`geo-line=#ffd27a`、`prov-line` 0.16、`geo-fill` 0.14；切回 `ochre` 后 `geo-line=#7a5a3a`、`prov-line` 0.46。
+- 朝代自适应：默认全选（唐 21 + 宋 16）提示「唐 · 十五道」；只选柳永时切「宋 · 二十四路」，图上出现京畿路、两浙路、成都府路等 24 路名；再切回李白恢复十五道。
+- 去重：全选状态 DOM 标注 143 个、按 `coreName` 归一后无重名组；宋代单人视图 114 个标注同样无重名组。
+- 截图：`output/verify_ink.png`、`verify_sat2.png`、`verify_song2.png`、`verify_back.png`、`verify_route_on.png`、`verify_sat3.png`。
+
+### 10. 遗留（非本轮引入）
+- 同第十五、十六章：`region-fill`、`range-haze-1/2` 仍未渲染。
+- 宋路 `prov` 为今省域近似映射，一路跨省或一省分属多路时只按主属处理，不作历史地理精确复原。

@@ -81,6 +81,23 @@ body{
 }
 .panel h2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--gold-dim),transparent)}
 
+/* 可折叠面板（显示设置默认收起） */
+.panel-fold>summary{
+  list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;outline:none;
+}
+.panel-fold>summary::-webkit-details-marker{display:none}
+.panel-fold>summary::after{
+  content:"▾";color:var(--gold-dim);font-size:11px;line-height:1;transition:transform .18s;
+}
+.panel-fold>summary h2{margin:0;flex:0 0 auto;width:auto}
+.panel-fold>summary h2::after{content:none}
+.panel-fold>summary::before{
+  content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--gold-dim),transparent);
+}
+.panel-fold[open]>summary::after{transform:rotate(180deg)}
+.panel-fold[open]>summary{margin-bottom:9px}
+.panel-fold>summary:hover h2{color:var(--ink)}
+
 .search{
   width:100%;margin-bottom:8px;background:#0f1720;color:var(--ink);border:1px solid var(--line);
   border-radius:8px;padding:7px 10px;font-size:12.5px;font-family:inherit;outline:none;transition:.15s;
@@ -365,3 +382,19 @@ html,body{max-width:100%;overflow-x:hidden}
 .layout,.sidebar,.stage{min-width:0}
 .stage-head{flex-wrap:wrap}
 @media (max-width:760px){ .map-ctrl button{width:40px;height:40px;font-size:16px;border-color:rgba(120,150,180,.85)} }
+
+/* 卫星影像底图：暗色影像上统一改浅色字＋深描边，古代道/路与州府名保持金黄系 */
+.map-shell.sat .map-label{color:#f2f7fb;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.9)}
+.map-shell.sat .map-label.lbl-admin,
+.map-shell.sat .map-label.lbl-dao,
+.map-shell.sat .map-label.lbl-zhou{color:#ffd68a;background:rgba(4,10,16,.42)}
+.map-shell.sat .map-label.lbl-dao{background:transparent;opacity:.9}
+.map-shell.sat .map-label.lbl-zhou{background:transparent;opacity:.95;font-weight:600}
+.map-shell.sat .map-label.lbl-water,
+.map-shell.sat .map-label.lbl-sea{color:#bfe6ff;opacity:.95;background:transparent}
+.map-shell.sat .map-label.lbl-range{color:#dcf4cd;opacity:.95}
+.map-shell.sat .map-label.lbl-peak{color:#ffc9a9;opacity:.95}
+
+/* 古代行政区模式下现代省名只作次级参考：字号与透明度都压一档 */
+.map-label.lbl-admin-dim{font-size:11px;letter-spacing:2px;font-weight:600;opacity:.5}
+.map-shell.sat .map-label.lbl-admin-dim{opacity:.62}
