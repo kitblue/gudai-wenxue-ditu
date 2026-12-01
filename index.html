@@ -46,16 +46,17 @@
     <section class="panel">
       <h2>底图</h2>
       <select id="baseSelect" class="sel"></select>
-      <p class="hint">底图完全由代码矢量绘制（陆块、山脉、河网湖泊、经纬网），不加载任何位图，断网可用。</p>
+      <p class="hint">底图默认完全由代码矢量绘制（陆块、山脉、河网湖泊、经纬网），不加载任何位图，断网可用；开启「卫星影像底图」后改为在线加载影像瓦片，需联网。</p>
     </section>
 
     <section class="panel">
       <h2>显示</h2>
-      <label class="chk"><input type="checkbox" id="showRoute" checked> 足迹轨迹（曲线＋方向箭头）</label>
+      <label class="chk"><input type="checkbox" id="showRoute" checked> 足迹轨迹（曲线＋流动光点）</label>
       <label class="chk"><input type="checkbox" id="showLabels" checked> 地名 / 山川 / 行政区标注</label>
       <label class="chk"><input type="checkbox" id="showGrid" checked> 经纬网格</label>
       <label class="chk"><input type="checkbox" id="showRivers" checked> 河网湖泊</label>
           <label class="chk"><input type="checkbox" id="showTang" checked> 唐代行政区划（十五道·示意）</label>
+        <label class="chk"><input type="checkbox" id="showSat"> 卫星影像底图（在线加载 · Esri World Imagery）</label>
     </section>
 
     <section class="panel">
@@ -89,7 +90,7 @@
 
 <footer class="foot">
   <span>数据来源：诗人年寿与行迹参考《旧唐书》《新唐书》《宋史》本传、傅璇琮《唐代诗人丛考》、谭其骧《中国历史地图集》等公开出版成果，点位取今地经纬度，仅供示意。</span>
-  <span>底图为代码矢量绘制（省界取自 DataV.GeoAtlas 公开行政区划数据并本地简化，山脉为示意简化线，河网与湖泊来自 Natural Earth 1:10m 公有领域数据）；本图为社区整理的非官方示例（非王兆鹏团队原始数据库），仅用于个人学习研究。</span>
+  <span>底图为代码矢量绘制（省界取自 DataV.GeoAtlas 公开行政区划数据并本地简化，山脉为示意简化线，河网与湖泊来自 Natural Earth 1:10m 公有领域数据）；本图为社区整理的非官方示例（非王兆鹏团队原始数据库），仅用于个人学习研究。卫星模式影像来自 Esri World Imagery（© Esri、Maxar、Earthstar Geographics 等），仅在开启时在线加载。</span>
 </footer>
 
 <div class="modal" id="modal" hidden>

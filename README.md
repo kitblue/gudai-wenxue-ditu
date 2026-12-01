@@ -104,9 +104,11 @@ window.TANGSHI_DATA = {
 
 ### 3. 底图
 
-底图**完全由代码矢量绘制，不加载任何位图瓦片、纹理或贴图**：陆块与海域填充、图幅边框、经纬网格、山脉折线、江河参照线全部由 `js/app.js` 以 GeoJSON 源 + 样式绘制，颜色与线宽来自皮肤配置（`SKINS`，内置 4 套），断网或双击本地文件打开都能完整显示。
+底图**完全由代码矢量绘制，不加载任何位图瓦片、纹理或贴图**：陆块与海域填充、图幅边框、经纬网格、山脉折线、江河参照线全部由 `js/app.js` 以 GeoJSON 源 + 样式绘制，颜色与线宽来自皮肤配置（`SKINS`，内置 4 套），断网或双击本地文件打开都能完整显示。另有一档**可选的在线卫星影像模式**（默认关闭，见第十五章），开启时才向瓦片服务请求影像。
 
 省级行政边界取自 DataV.GeoAtlas 公开行政区划数据（China 100000），经 Douglas-Peucker 算法简化（容差 0.006）后生成，属性仅保留省名，不含任何商业地图服务的瓦片、API 或密钥；南海断续线由同一数据集的独立几何转为虚线单独描边；江河湖泊取自 Natural Earth 1:10m 公共领域数据；山脉折线与经纬网格为站点自行绘制。
+
+卫星影像模式（可选，默认关闭）使用 Esri World Imagery 公开瓦片服务，影像版权归 © Esri、Maxar、Earthstar Geographics 及其数据提供方所有，仅作地貌参照，受服务方使用条款约束，本项目不缓存、不再分发瓦片。
 
 ### 4. 使用与限制
 
@@ -133,7 +135,7 @@ window.TANGSHI_DATA = {
 ## 地图边界与轨迹方向（本轮）
 
 - **可视边界**：图幅 BOUNDS 取 [84°E,4°N]–[144°E,58°N]，相机中心用 `clampCenter` 逐帧夹取（`move`/`zoom` 事件内），四角猛拖与缩到最小都不会露出空白底；最小缩放 = `coverZoom() - 0.42`，首屏铺满主视区。
-- **轨迹画法**：相邻点位之间用插值曲线（单条轨迹 100+ 中间点）连接，不再是两点直线；方向上由 `symbol-placement: line` 的实心三角沿切线排布（间距 86px），一眼可读行进顺序；节点用空心圆环标记停留地。
+- **轨迹画法**：相邻点位之间用插值曲线（单条轨迹 100+ 中间点）连接，不再是两点直线；方向上由 `symbol-placement: line` 的实心三角沿切线排布（间距 86px），一眼可读行进顺序（**v1.6.0 起该三角箭头已移除，方向改由流动光点表达，见第十五章**）；节点用空心圆环标记停留地。
 - **交互增强**：侧栏每项 ◎ 定位单人足迹；底部十年柱整列可点，直接跳到该十年；时间轴悬停显示「年份 · 点位 / 诗人」；键盘 ＋／－ 缩放、0 回全图、空格播放/暂停、方向键微移。
 - **可见度校准**：文字分三级色阶（#eef4fa / #cfdeea / #a6bbcd），地图控制键加深底加亮描边，复选框用金色 accent，滚动条轨道与滑块统一提亮；页面禁止横向溢出。
 
@@ -262,13 +264,13 @@ CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biogr
 - 生长同步：取点上限乘当前 `state.grow`，未画出的路段不会出现提前跑出的光点；时间轴回拨、播放推进时自动跟随。
 - 相位错开：`phaseSeed(pid)` 为每位诗人给出固定相位偏移，各线光点不同步起跑，避免全图节拍器感。
 - 贴图：`addRouteImages()` 按诗人主色逐人生成 `flow-<pid>` 径向渐变贴图（暖白硬核 + 主色外晕），逐帧只改坐标不换图。
-- 图层：新增 GeoJSON 源 `route-flow` 与 symbol 图层 `route-flow`，插在 `route-sheen` 与 `route-arrow` 之间；`icon-allow-overlap`、`icon-ignore-placement` 均为 true，避免光点被站点符号挤掉。
+- 图层：新增 GeoJSON 源 `route-flow` 与 symbol 图层 `route-flow`，插在 `route-sheen` 与 `route-arrow` 之间（v1.6.0 移除箭头后即紧跟 `route-sheen`）；`icon-allow-overlap`、`icon-ignore-placement` 均为 true，避免光点被站点符号挤掉。
 - 端点减淡：`op` 属性按 `u` 在两端做淡出，光点进出站点不突兀。
 
 ### 3. 性能策略
 - 独立 `requestAnimationFrame` 循环 `flowStep()`，与生长动画解耦；绘制节流至 25fps（`setData` 次数减半，肉眼仍连续）。
 - 拖动/缩放（`map.isMoving() / isZooming()`）期间直接跳过更新，松手即续上，不占用拖动帧。
-- 光点间距按缩放分级：`z<4.6` 6.0°、`z<6` 3.8°、`z<7.5` 2.7°、更近 2.0°，单线最多 12 个，近景自然加密且不会糊成亮带。
+- 光点间距按缩放分级：`z<4.6` 6.0°、`z<6` 3.8°、`z<7.5` 2.7°、更近 2.0°，单线最多 12 个（v1.6.0 已加密到 2.4/1.6/1.1/0.8°、上限 30，见第十五章），近景自然加密且不会糊成亮带。
 - `z<4.0` 时整层隐藏（小比例尺下线路挤成一团，光点只会变成噪点）；`applyMoveLite(true)` 的轻量档同样隐藏该层。
 
 ### 4. 验证
@@ -280,7 +282,7 @@ CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biogr
 - 命中链路：悬停/点击仍走 `route-hit` 图层委托，与新增 symbol 图层无冲突，`route-seg` 199 段不变。
 
 ### 5. 说明
-- 原有 `route-arrow` 方向箭头保留：光点在 `z<4.0` 隐藏时仍由箭头提示方向；若要完全改由光点表达，删掉 `tuneZoom()` 中 `route-arrow` 的可见性赋值即可。
+- ~~原有 `route-arrow` 方向箭头保留：光点在 `z<4.0` 隐藏时仍由箭头提示方向~~ → **v1.6.0 已按需求彻底删除箭头图层与贴图，方向完全由流动光点表达，见第十五章。**
 
 
 ---
@@ -296,3 +298,36 @@ CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biogr
 
 ### 剩余缺口
 - CBDB 对其余 22 位诗人覆盖极低（多为 1-2 站，且与现有站点重合），无法提供增量；这些诗人（王勃、贺知章、王之涣、沈佺期、陈子昂等 5 站者优先）需按王维同一路径走年谱文本抽取。
+
+## 十五、本轮改动：去箭头、光点增密放慢与卫星影像底图（v1.6.0）
+
+### 1. 轨迹彻底不要箭头
+- 删除 `addRouteImages()` 里的 `route-arrow` 三角贴图、`route-arrow` symbol 图层，以及 `refresh()` 可见性数组与 `tuneZoom()` 中的箭头显隐分支；改动后 `js/app.js` 里 `route-arrow` 出现次数为 0。
+- 方向改由流动光点单独表达：光点仍按 `u` 递增（即年份递增、首站流向末站），全程不往返。
+
+### 2. 光点更多、流动更慢
+- 单点走完全程时长 `FLOW_MS` 由 11 s 放宽到 46 s（约慢 4 倍），相位错开与匀速取点逻辑不变。
+- 间距分级由 `6.0 / 3.8 / 2.7 / 2.0°` 加密到 `2.4 / 1.6 / 1.1 / 0.8°`，单线上限由 12 个提到 30 个：远景到近景都是连续的细密光带，不再是一颗颗孤点。
+
+### 3. 底图新增卫星影像模式
+- 思路参考自建 `locus-earth`（CesiumJS 多影像底图）：影像作为独立底图垫底，矢量层转为轻量叠加，而不是替换整套配色。
+- 侧栏「显示设置」新增开关 **卫星影像底图（在线加载 · Esri World Imagery）**。开启后 `sat-img` 显示，`paper-fill`（纸面）、`terrain`（晕渲底图）、`paper-grain`（纸纹）、`region-fill`（地形分区）、`range-haze-1/2`（雾状山影）隐藏；唐制分区填色降到 0.20（关唐制时 0.08）只留极淡轮廓；河网湖泊、标注、经纬网与轨迹照常叠加；关闭后完全恢复原纸本皮肤。
+- 实现位置：`SAT_TILES` 常量 + `ensureSatLayer()`（建源建层，插在 `geo-fill` 之下）+ `applySatVisibility()`（显隐与透明度），由 `applySkin()` 末尾统一调用，`map.on("load")` 中在 `addLayers()` 后调用 `ensureSatLayer()`。
+- 影像瓦片默认 Esri World Imagery（公开、免密钥）：`https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`，`tileSize` 256、`maxzoom` 16。
+- 若要换成 `locus-earth` 用的天地图影像：把 `SAT_TILES` 改为 `https://t0.tianditu.gov.cn/img_w/wmts?service=wmts&request=GetTile&version=1.0.0&LAYER=img&tileMatrixSet=w&TileMatrix={z}&TileRow={y}&TileCol={x}&style=default&format=tiles&tk=<你的KEY>`，注记另加 `LAYER=cia` 一层；天地图密钥有域名白名单，需在控制台登记本站域名，故未设为默认。
+- 卫星开关与四套纸本皮肤正交：只调影像与矢量层的显隐/透明度，不改 `SKINS` 配色，卫星模式下切皮肤不影响影像。
+
+### 4. 数据来源与许可（新增）
+- 卫星影像：Esri World Imagery（© Esri、Maxar、Earthstar Geographics 及其数据提供方）。仅在开启卫星模式时向 `server.arcgisonline.com` 请求瓦片；默认纸本模式依旧零外部请求、可断网使用。
+- 影像仅作相对位置与地貌参照，不可用于测绘、导航，本项目不缓存、不再分发瓦片。
+
+### 5. 验证
+- 语法：`node --check js/app.js` 通过；页面加载控制台除 favicon 404 外无 JS 报错。
+- 箭头：`getLayer('route-arrow')` 与 `hasImage('route-arrow')` 均为 false；图层清单 29 层中无 `route-arrow`。
+- 光点：`route-flow` 要素数在 zoom 4.2 / 6 / 7.6 分别为 794 / 995 / 38（`querySourceFeatures` 含跨瓦片重复，仅作相对比较；加密前同口径明显更少）；同一条路径上光点 3 s 位移约 0.036°，与 `FLOW_MS` 提高 4 倍一致。
+- 卫星：勾选后 `sat-img` visibility=`visible`、`terrain`/`paper-fill` 为 `none`、`geo-fill` 不透明度 0.20、`bg` 转深色；瓦片请求 10/10 返回 200、无失败；取消勾选后 `terrain`、`paper-fill` 恢复 `visible`，`geo-fill` 回到 0.6。
+- 性能：卫星模式下模拟拖动 120 帧，帧间隔中位 8 ms、p90 17 ms，未回退此前拖动流畅度。
+- 截图留证：`output/satellite-with-flow.png`（卫星 + 轨迹光点）、`output/paper-with-flow.png`（纸本 + 轨迹光点）。
+
+### 6. 已知遗留（非本轮引入）
+- `region-fill`、`range-haze-1/2` 三个图层在 `addLayers()` 中以 `beforeId: "range-line"` 添加，而 `range-line` 在其后才创建，MapLibre 的报错被 `map.on("error")` 静默吞掉，这几层实际从未渲染（v1.5.1 起即如此）。卫星模式对它们做了隐藏，不影响当前显示；若要启用，把这几个 `addLayer` 移到 `range-line` 之后即可。

@@ -91,6 +91,7 @@
     to: DATA.range[1],
     onlyRange: true,
     showRoute: true,
+    showSat: false,
     showLabels: true,
     showGrid: true,
     showRivers: true,
@@ -454,7 +455,7 @@
    * 每条行迹按弧长参数化，光点以统一相位匀速由起点流向终点：起点是行程首站、
    * 终点是末站，因此光点流动方向＝年份递增方向＝行程方向。
    * 光点只落在当前生长进度以内，未画出的路段不会有光点提前跑出去。 */
-  var FLOW_MS = 11000;      /* 单个光点走完全程所需时长，越大越缓 */
+  var FLOW_MS = 46000;      /* 单个光点走完全程所需时长，越大越缓（46000：约 46 秒走完一条行迹，慢速流动） */
   var flowPhase = 0, flowLast = 0, flowPaintAt = 0, flowRaf = null;
 
   function distPlane(a, b, kx) {
@@ -499,15 +500,15 @@
     var paths = buildRoutes(t).paths || [];
     var keep = (t === undefined || t > 1) ? 1 : (t < 0 ? 0 : t);
     var z = (map && ready) ? map.getZoom() : 5;
-    /* 间距以度数计，近景加密；上限 12 个，防止密集线路糊成一条亮带 */
-    var gap = z < 4.6 ? 6.0 : z < 6 ? 3.8 : z < 7.5 ? 2.7 : 2.0;
+    /* 间距以度数计，近景加密；上限 30 个，防止密集线路糊成一条亮带 */
+    var gap = z < 4.6 ? 2.4 : z < 6 ? 1.6 : z < 7.5 ? 1.1 : 0.8;
     var feats = [];
     for (var i = 0; i < paths.length; i++) {
       var p = paths[i];
       var live = p.total * keep;
       if (live < 0.4) continue;
       var n = Math.round(live / gap) || 1;
-      if (n > 12) n = 12;
+      if (n > 30) n = 30;
       for (var k = 0; k < n; k++) {
         var u = (k / n + phase + p.off) % 1;
         feats.push({
@@ -698,6 +699,7 @@
       ready = true;
       addSources();
       addLayers();
+      ensureSatLayer();
       applySkin();
       fitHome();
       refresh();
@@ -722,6 +724,52 @@
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(applyBounds, 160);
     });
+  }
+
+  /* ---------- 卫星影像底图（在线瓦片） ----------
+   * 参考 locus-earth 的多底图思路：影像作为独立底图垫底，矢量层转为轻量叠加。
+   * 默认用 Esri World Imagery（公开、无需密钥）。若改用天地图影像，把 SAT_TILES 换成：
+   *   https://t0.tianditu.gov.cn/img_w/wmts?service=wmts&request=GetTile&version=1.0.0
+   *   &LAYER=img&tileMatrixSet=w&TileMatrix={z}&TileRow={y}&TileCol={x}&style=default&format=tiles&tk=你的KEY
+   * 注记可另加一层 LAYER=cia 的瓦片；天地图密钥有域名白名单，需在控制台登记本站域名。 */
+  var SAT_TILES = ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"];
+
+  function ensureSatLayer() {
+    if (!map.getSource("sat")) {
+      map.addSource("sat", {
+        type: "raster", tiles: SAT_TILES, tileSize: 256, maxzoom: 16,
+        attribution: "Esri · World Imagery"
+      });
+    }
+    if (!map.getLayer("sat-img")) {
+      var before = map.getLayer("geo-fill") ? "geo-fill" : null;
+      var layer = {
+        id: "sat-img", type: "raster", source: "sat",
+        paint: { "raster-opacity": 1, "raster-fade-duration": 120 }
+      };
+      if (before) map.addLayer(layer, before); else map.addLayer(layer);
+    }
+    applySatVisibility();
+  }
+
+  /* 卫星模式开关：影像铺底时，纸面底色、晕渲底图、地形分区与雾状山影退场，
+   * 唐制分区只留极淡填色，河网、标注、轨迹照常叠加。 */
+  function applySatVisibility() {
+    if (!map || !ready) return;
+    var on = !!state.showSat;
+    var vis = function (id, v) { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", v ? "visible" : "none"); };
+    vis("sat-img", on);
+    vis("terrain", !on);
+    vis("paper-fill", !on);
+    vis("paper-grain", !on);
+    vis("region-fill", !on);
+    vis("range-haze-1", !on);
+    vis("range-haze-2", !on);
+    if (map.getLayer("bg")) map.setPaintProperty("bg", "background-color", on ? "#05090d" : skin.sea);
+    if (map.getLayer("geo-fill")) {
+      map.setPaintProperty("geo-fill", "fill-opacity",
+        on ? (state.showTang ? 0.20 : 0.08) : (state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16));
+    }
   }
 
   function addSources() {
@@ -764,21 +812,6 @@
       g.clearRect(0, 0, size, size);
       draw(g, size);
       return g.getImageData(0, 0, size, size);
-    }
-    if (!map.hasImage("route-arrow")) {
-      /* 双层 chevron（≫）：外层深墨压底、中层米白主体、内层细描边，代码逐笔绘制，不用任何图片素材 */
-      map.addImage("route-arrow", make(46, function (g) {
-        g.lineJoin = "round"; g.lineCap = "round";
-        function chev(ox) {
-          g.beginPath();
-          g.moveTo(ox, 9); g.lineTo(ox + 16, 23); g.lineTo(ox, 37);
-        }
-        [6, 17].forEach(function (ox) {
-          chev(ox); g.strokeStyle = "rgba(4,9,14,.90)"; g.lineWidth = 11.5; g.stroke();
-          chev(ox); g.strokeStyle = "rgba(252,248,238,.97)"; g.lineWidth = 5.4; g.stroke();
-          chev(ox); g.strokeStyle = "rgba(4,9,14,.42)"; g.lineWidth = 1.8; g.stroke();
-        });
-      }), { pixelRatio: 2 });
     }
     if (!map.hasImage("route-tip")) {
       map.addImage("route-tip", make(28, function (g) {
@@ -1000,20 +1033,6 @@
       paint: { "icon-opacity": ["get", "op"] }
     });
     map.addLayer({
-      id: "route-arrow", type: "symbol", source: "route",
-      layout: {
-        "symbol-placement": "line",
-        "symbol-spacing": 92,
-        "icon-image": "route-arrow",
-        "icon-size": ["interpolate", ["linear"], ["zoom"], 3.4, 0.6, 6, 0.78, 9, 0.92],
-        "icon-rotation-alignment": "map",
-        "icon-allow-overlap": true,
-        "icon-ignore-placement": true,
-        "icon-padding": 0
-      },
-      paint: { "icon-opacity": 0.92 }
-    });
-    map.addLayer({
       id: "route-tip", type: "symbol", source: "tip",
       layout: {
         "icon-image": "route-tip",
@@ -1142,6 +1161,7 @@
     }
     set("range-line", "line-color", skin.range);
     set("frame-line", "line-color", skin.frame);
+    applySatVisibility();
     set("grid-line", "line-color", skin.grid);
     set("river-fill", "line-color", skin.water);
     set("river-casing", "line-color", skin.waterEdge);
@@ -1172,7 +1192,7 @@
     if (map.getSource("route-seg")) map.getSource("route-seg").setData(segFC(state.grow));
     if (map.getSource("tip")) map.getSource("tip").setData(tipFC(state.grow));
     if (map.getSource("dot")) map.getSource("dot").setData(dotFC(state.grow));
-    ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-flow", "route-arrow", "route-tip", "route-hit"].forEach(function (id) {
+    ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-flow", "route-tip", "route-hit"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRoute ? "visible" : "none");
     });
     if (map.getLayer("grid-line")) map.setLayoutProperty("grid-line", "visibility", state.showGrid ? "visible" : "none");
@@ -1448,13 +1468,10 @@
     markers = [];
   }
 
-  /* 按缩放层级裁剪高开销图层：小比例尺下省掉箭头符号与光晕，缩放更跟手 */
+  /* 按缩放层级裁剪高开销图层：小比例尺下省掉光晕等，缩放更跟手 */
   function tuneZoom() {
     if (!map || !ready) return;
     var z = map.getZoom();
-    if (map.getLayer("route-arrow")) {
-      map.setLayoutProperty("route-arrow", "visibility", (state.showRoute && z >= 3.4) ? "visible" : "none");
-    }
     if (map.getLayer("dot-halo")) {
       map.setLayoutProperty("dot-halo", "visibility", z >= 3.6 ? "visible" : "none");
     }
@@ -1897,6 +1914,12 @@
         refresh();
       });
     }
+    if ($("showSat")) {
+      $("showSat").addEventListener("change", function (e) {
+        state.showSat = e.target.checked;
+        applySkin();
+      });
+    }
 
     $("baseSelect").addEventListener("change", function (e) {
       state.base = e.target.value;
@@ -2297,6 +2320,7 @@
     state.showGrid = true;
     state.showRivers = true;
     state.base = "ink";
+    state.showSat = false;
     DATA.poets.forEach(function (p) { state.sel[p.id] = true; });
     $("rangeFrom").value = state.from;
     $("rangeTo").value = state.to;
@@ -2306,6 +2330,7 @@
     $("showGrid").checked = true;
     $("showRivers").checked = true;
     if ($("showTang")) $("showTang").checked = state.showTang;
+    if ($("showSat")) $("showSat").checked = false;
     $("baseSelect").value = state.base;
     refreshList();
     if (map && ready) { applySkin(); fitHome(); }
