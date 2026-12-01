@@ -356,6 +356,62 @@
       "lat": 34.318,
       "event": "葬地。京兆府万年县"
     }
+  ],
+  "wangwei": [
+    {
+      "year": 714,
+      "place": "长安",
+      "modern": "陕西 西安",
+      "lon": 108.94,
+      "lat": 34.26,
+      "src": "年谱/百科",
+      "event": "开元二年，十五岁，约于是年离家，经潼关、过骊山，游长安。（王维年谱，坐标为治所近似）"
+    },
+    {
+      "year": 717,
+      "place": "洛阳",
+      "modern": "河南 洛阳",
+      "lon": 112.45,
+      "lat": 34.62,
+      "src": "年谱/百科",
+      "event": "开元五年，十八岁，唐玄宗东幸洛阳，王维赴洛阳投谒进取。（王维年谱，坐标为治所近似）"
+    },
+    {
+      "year": 725,
+      "place": "济州",
+      "modern": "山东 茌平西南",
+      "lon": 116.15,
+      "lat": 36.42,
+      "src": "年谱/百科",
+      "event": "开元十三年，二十六岁，在济州司仓参军任上，与祖咏会晤于济州，作《喜祖三至留宿》。（王维年谱，坐标为治所近似）"
+    },
+    {
+      "year": 727,
+      "place": "嵩山",
+      "modern": "河南 登封",
+      "lon": 113.04,
+      "lat": 34.49,
+      "src": "年谱/百科",
+      "event": "开元十五年，辞官退隐嵩山，又隐于淇上。（王维年谱，坐标为治所近似）"
+    },
+    {
+      "year": 740,
+      "place": "郢州",
+      "modern": "湖北 钟祥",
+      "lon": 112.59,
+      "lat": 31.17,
+      "src": "年谱/百科",
+      "event": "开元二十八年，迁殿中侍御史，冬因公务赴南方，自长安经襄阳、郢州、夏口至岭南。（王维年谱，坐标为治所近似）"
+    },
+    {
+      "year": 750,
+      "place": "辋川",
+      "modern": "陕西 蓝田",
+      "lon": 109.32,
+      "lat": 34.15,
+      "src": "年谱/百科",
+      "event": "天宝九载，春，母亲去世守丧，离朝屏居辋川。（王维年谱，坐标为治所近似）"
+    }
   ]
 };
   if (!window.TANGSHI_DATA || !window.TANGSHI_DATA.poets) return;
@@ -369,7 +425,7 @@
     add.forEach(function (s) {
       if (have[s.year + "|" + norm(s.place)]) return;
       p.stops.push({ year: s.year, place: s.place, modern: s.modern, lon: s.lon, lat: s.lat,
-                     event: s.event, works: [], src: "CBDB/CHGIS" });
+                     event: s.event, works: [], src: s.src || "CBDB/CHGIS" });
     });
     p.stops.sort(function (a, b) { return a.year - b.year; });
   });
