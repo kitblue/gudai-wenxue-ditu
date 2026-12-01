@@ -388,7 +388,7 @@
         totalLen += distPlane(curve[cq - 1], curve[cq], kxLen);
         cum.push(totalLen);
       }
-      paths.push({ coords: curve, cum: cum, total: totalLen, icon: "flow-" + p.id, off: phaseSeed(p.id) });
+      paths.push({ coords: curve, cum: cum, total: totalLen, icon: "flow-" + p.id, off: phaseSeed(p.id), color: p.color });
       var coords = truncate(curve, t);
       if (coords.length < 2) return;
       lines.push({
@@ -470,13 +470,17 @@
     return (h % 997) / 997;
   }
 
-  /* #RRGGBB → rgba()，给光点晕圈上诗人主色 */
-  function hexA(hex, a) {
-    var s = String(hex || "#e8dcc0").replace("#", "");
-    if (s.length === 3) s = s[0] + s[0] + s[1] + s[1] + s[2] + s[2];
-    var n = parseInt(s, 16);
+  /* 线色提亮：与白色混合，保持同色相但更亮，让光点在线上可辨 */
+  function lighten(hex, k) {
+    var s2 = String(hex || "#e8dcc0").replace("#", "");
+    if (s2.length === 3) s2 = s2[0] + s2[0] + s2[1] + s2[1] + s2[2] + s2[2];
+    var n = parseInt(s2, 16);
     if (isNaN(n)) n = 0xe8dcc0;
-    return "rgba(" + ((n >> 16) & 255) + "," + ((n >> 8) & 255) + "," + (n & 255) + "," + a + ")";
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    r = Math.round(r + (255 - r) * k);
+    g = Math.round(g + (255 - g) * k);
+    b = Math.round(b + (255 - b) * k);
+    return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
   }
 
   /* 按弧长在曲线上定位：cum 单调递增，二分后线性插值 */
@@ -500,21 +504,32 @@
     var paths = buildRoutes(t).paths || [];
     var keep = (t === undefined || t > 1) ? 1 : (t < 0 ? 0 : t);
     var z = (map && ready) ? map.getZoom() : 5;
-    /* 间距以度数计，近景加密；上限 30 个，防止密集线路糊成一条亮带 */
-    var gap = z < 4.6 ? 2.4 : z < 6 ? 1.6 : z < 7.5 ? 1.1 : 0.8;
-    var feats = [];
+    /* 间距以度数计，近景加密；单线上限 300 个，约为旧版 30 的十倍密度 */
+    var gap = z < 4.6 ? 0.24 : z < 6 ? 0.16 : z < 7.5 ? 0.11 : 0.08;
+    var PER_PATH_MAX = 300;
+    var TOTAL_MAX = 9000;   /* 全图配额：超出则各线等比例放稀，避免密集线路拖慢渲染 */
+    var want = [], sum = 0;
     for (var i = 0; i < paths.length; i++) {
-      var p = paths[i];
+      var live0 = paths[i].total * keep;
+      if (live0 < 0.4) { want.push(0); continue; }
+      var n0 = Math.round(live0 / gap) || 1;
+      if (n0 > PER_PATH_MAX) n0 = PER_PATH_MAX;
+      want.push(n0); sum += n0;
+    }
+    var scale = sum > TOTAL_MAX ? TOTAL_MAX / sum : 1;
+    var feats = [];
+    for (var i2 = 0; i2 < paths.length; i2++) {
+      if (!want[i2]) continue;
+      var p = paths[i2];
       var live = p.total * keep;
-      if (live < 0.4) continue;
-      var n = Math.round(live / gap) || 1;
-      if (n > 30) n = 30;
+      var n = Math.max(1, Math.round(want[i2] * scale));
       for (var k = 0; k < n; k++) {
         var u = (k / n + phase + p.off) % 1;
         feats.push({
           type: "Feature",
           properties: {
-            icon: p.icon,
+            /* 颜色跟随本人行迹线色（同源同色相，仅提亮以便在线上可辨） */
+            color: lighten(p.color, 0.42),
             /* 端点附近减淡：光点进出站点时不突兀 */
             op: 0.42 + 0.58 * Math.min(1, Math.min(u, 1 - u) * 4.4)
           },
@@ -530,7 +545,7 @@
     if (!map || !ready || !state.showRoute) { flowLast = ts; return; }
     /* 拖动/缩放中跳过：此时逐帧改源纯属浪费，停下立刻续上 */
     if (map.isMoving() || map.isZooming()) { flowLast = ts; return; }
-    if (ts - flowPaintAt < 40) return;   /* 25fps 足够顺滑，setData 次数减半 */
+    if (ts - flowPaintAt < 48) return;   /* 约 21fps：光点密度提高十倍后仍保持顺滑 */
     flowPaintAt = ts;
     var dt = flowLast ? ts - flowLast : 40;
     flowLast = ts;
@@ -821,22 +836,7 @@
         g.fillStyle = "rgba(255,255,255,.94)"; g.fill();
       }), { pixelRatio: 2 });
     }
-    /* 流动光点贴图：一位诗人一张，暖白硬核 + 本人主色外晕，逐帧只换位置不换图 */
-    DATA.poets.forEach(function (p) {
-      var key = "flow-" + p.id;
-      if (map.hasImage(key)) return;
-      var col = p.color;
-      map.addImage(key, make(24, function (g) {
-        var grd = g.createRadialGradient(12, 12, 0.4, 12, 12, 11);
-        grd.addColorStop(0, "rgba(255,255,255,1)");
-        grd.addColorStop(0.30, "rgba(255,253,246,.97)");
-        grd.addColorStop(0.52, hexA(col, 0.90));
-        grd.addColorStop(0.82, hexA(col, 0.28));
-        grd.addColorStop(1, hexA(col, 0));
-        g.fillStyle = grd;
-        g.beginPath(); g.arc(12, 12, 11.4, 0, Math.PI * 2); g.fill();
-      }), { pixelRatio: 2 });
-    });
+    /* 流动光点已改为 circle 图层，颜色直接取行迹线色，不再逐人生成渐变贴图 */
   }
 
   function addLayers() {
@@ -1022,15 +1022,14 @@
       }
     });
     map.addLayer({
-      /* 轨迹流动光点：沿弧线由起点流向终点，流动方向即行程方向 */
-      id: "route-flow", type: "symbol", source: "route-flow",
-      layout: {
-        "icon-image": ["get", "icon"],
-        "icon-size": ["interpolate", ["linear"], ["zoom"], 3.5, 0.8, 6, 1.0, 9, 1.3],
-        "icon-allow-overlap": true,
-        "icon-ignore-placement": true
-      },
-      paint: { "icon-opacity": ["get", "op"] }
+      /* 轨迹流动光点：沿弧线由起点流向终点，流动方向即行程方向；颜色跟随本人行迹线色 */
+      id: "route-flow", type: "circle", source: "route-flow",
+      paint: {
+        "circle-color": ["get", "color"],
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 3.5, 2.0, 6, 2.8, 9, 3.8],
+        "circle-blur": 0.28,
+        "circle-opacity": ["get", "op"]
+      }
     });
     map.addLayer({
       id: "route-tip", type: "symbol", source: "tip",

@@ -331,3 +331,26 @@ CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biogr
 
 ### 6. 已知遗留（非本轮引入）
 - `region-fill`、`range-haze-1/2` 三个图层在 `addLayers()` 中以 `beforeId: "range-line"` 添加，而 `range-line` 在其后才创建，MapLibre 的报错被 `map.on("error")` 静默吞掉，这几层实际从未渲染（v1.5.1 起即如此）。卫星模式对它们做了隐藏，不影响当前显示；若要启用，把这几个 `addLayer` 移到 `range-line` 之后即可。
+
+
+## 十六、本轮改动：光点密度十倍与线色跟随（v1.7.0）
+
+### 1. 光点密度提高十倍
+- `flowFC()` 间距由 `2.4 / 1.6 / 1.1 / 0.8°` 改为 `0.24 / 0.16 / 0.11 / 0.08°`，单线上限由 30 提到 300。
+- 新增全图配额 `TOTAL_MAX = 9000`：先统计每条行迹的需求量再等比缩放，超配额时整图统一放稀，避免线路密集处集中掉帧。
+- 刷新节流由 40 ms 放宽到 48 ms（约 21 fps）：密度提高十倍后仍保持顺滑；速度只由 `FLOW_MS` 决定，与刷新率无关。
+
+### 2. 光点颜色跟随线条
+- `buildRoutes()` 的 `paths.push` 增加 `color: p.color`，与 `route-line` 的 `line-color` 同源同值。
+- `flowFC()` 生成的要素属性由 `icon` 改为 `color`；图层 `route-flow` 由 `symbol + icon-image` 改为 `circle`：`circle-color: ["get","color"]`、`circle-radius` 随缩放插值 2.0 / 2.8 / 3.8、`circle-blur 0.28`、`circle-opacity: ["get","op"]`。
+- 删除 `addRouteImages()` 中逐人生成的 `flow-<pid>` 径向渐变贴图以及已无调用的 `hexA()`：光点改由 `circle` 直接绘制，启动期少建 27 张画布贴图。
+- 新增 `lighten(hex, k)`：光点取本人线色提亮 42%，同色相但更亮；若与线条完全同色，光点会在线上一并隐没而看不出流动。
+
+### 3. 验证
+- 要素数（同口径 `querySourceFeatures('route-flow')`）：zoom 4.2 / 6 / 7.6 分别为 8150 / 9933 / 1932；上一版同口径为 794 / 995 / 38，约十倍密度。
+- 颜色：光点色种数 27 种，与 27 种线条色一一对应（如 `#c9a24a` → `#e0c996`），无空值。
+- 性能：拖动中帧间隔 p50 8.4 ms、p90 12.4 ms；卫星影像开启时光点仍可见；`z < 4.0` 仍隐藏光点；控制台无 JS 报错（仅 favicon 404）。
+- 截图：`flow-density-x10-paper.png`、`flow-density-x10-close.png`、`flow-density-x10-satellite.png`。
+
+### 4. 遗留（非本轮引入）
+- 与第十五章一致：`region-fill`、`range-haze-1/2` 因 `beforeId: "range-line"` 早于目标图层创建，实际仍未渲染。
