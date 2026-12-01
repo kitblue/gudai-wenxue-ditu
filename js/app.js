@@ -323,25 +323,48 @@
     return out;
   }
 
-  /* 折线平滑：以相邻点中点为端点、原站点为控制点的分段二次贝塞尔
-   * 好处是曲线始终落在站点凸包内，不会像样条那样过冲打结，观感接近真实行程轨迹 */
+  /* 折线平滑：逐段用二次贝塞尔画弧——控制点取弦中点沿法向偏移，
+   * 使每段呈现明显弧线而不是两点直线，且弧线始终落在弦的一侧、不会过冲或打结。
+   * 弧的两端精确落在站点上，故曲线仍穿过每个站点，只在站点处形成自然转折。
+   * 采样保持「起点 + 每段 per 个点、每段末点落在站点上」的结构，
+   * 供 truncate 等比例截断与逐段命中切片(slice)复用，改动不影响既有悬停/播放逻辑。 */
   var SMOOTH_PER = 11;
+  var KM_PER_DEG = 111.32;
+
+  /* 段弧度的确定性抖动：同一段的幅度在小范围内浮动，避免所有段弧度一模一样 */
+  function arcSeed(i, a, b) {
+    var h = (i * 2654435761) ^ (Math.round(a[0] * 1000) * 40503) ^ (Math.round(b[1] * 1000) * 2654435);
+    h = (h ^ (h >>> 13)) >>> 0;
+    return (h % 1000) / 1000;
+  }
 
   function smoothPath(pts, per) {
     var n = pts.length;
-    if (n < 3) return pts.slice();
-    var mid = function (a, b) { return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; };
+    if (n < 2) return pts.slice();
+    /* 在等距平面上算几何，避免经度随纬度被拉伸导致弧偏方向偏斜 */
+    var latSum = 0;
+    for (var q = 0; q < n; q++) latSum += pts[q][1];
+    var kx = Math.cos((latSum / n) * Math.PI / 180) || 1;
     var out = [[pts[0][0], pts[0][1]]];
     for (var i = 1; i < n; i++) {
-      var A = i === 1 ? pts[0] : mid(pts[i - 1], pts[i]);
-      var B = i === n - 1 ? pts[n - 1] : mid(pts[i], pts[i + 1]);
-      var C = pts[i];
+      var a = pts[i - 1], b = pts[i];
+      var x0 = a[0] * kx, y0 = a[1], x1 = b[0] * kx, y1 = b[1];
+      var dx = x1 - x0, dy = y1 - y0;
+      var chord = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+      /* 法向取弦的垂直方向并优先指向北侧（内陆侧，减少跨海观感） */
+      var nx = -dy / chord, ny = dx / chord;
+      if (ny < 0) { nx = -nx; ny = -ny; }
+      /* 弧高约弦长 15%，上限约 260km；抖动 ±15%，让稀疏站点间的连线在总览缩放也看得出弧度 */
+      var amp = Math.min(chord * 0.15, 260 / KM_PER_DEG) * (0.85 + arcSeed(i, a, b) * 0.3);
+      /* 二次贝塞尔：中点偏离弦中点 = 0.5 × 控制点偏移，故控制点偏移取 2×amp */
+      var cx = (x0 + x1) / 2 + nx * amp * 2;
+      var cy = (y0 + y1) / 2 + ny * amp * 2;
       for (var k = 1; k <= per; k++) {
+        if (k === per) { out.push([b[0], b[1]]); break; }
         var t = k / per, u = 1 - t;
-        out.push([
-          u * u * A[0] + 2 * u * t * C[0] + t * t * B[0],
-          u * u * A[1] + 2 * u * t * C[1] + t * t * B[1]
-        ]);
+        var bx = u * u * x0 + 2 * u * t * cx + t * t * x1;
+        var by = u * u * y0 + 2 * u * t * cy + t * t * y1;
+        out.push([bx / kx, by]);
       }
     }
     return out;
@@ -352,7 +375,7 @@
 
   function buildRoutes(t) {
     if (routeCache.t === t && routeCache.lines) return routeCache;
-    var lines = [], tips = [];
+    var lines = [], tips = [], segs = [];
     visiblePoets().forEach(function (p) {
       var seq = sortedStops(p).filter(stopVisible);
       if (seq.length < 2) return;
@@ -369,9 +392,42 @@
         properties: { color: p.color, pid: p.id },
         geometry: { type: "Point", coordinates: coords[coords.length - 1] }
       });
+      /* 供悬停命中的逐段要素：每相邻两站一段，带年份与当年年龄；按生长进度截断，未画出的段不参与命中 */
+      var totalStep = (seq.length - 1) * SMOOTH_PER;
+      for (var i = 1; i < seq.length; i++) {
+        var a = seq[i - 1], b = seq[i];
+        var s0 = (i - 1) * SMOOTH_PER, s1 = i * SMOOTH_PER;
+        var localT = t >= 1 ? 1 : (t * totalStep - s0) / (s1 - s0);
+        if (localT <= 0.02) continue;
+        var segPts = truncate(curve.slice(s0, s1 + 1), localT > 1 ? 1 : localT);
+        if (segPts.length < 2) continue;
+        segs.push({
+          type: "Feature",
+          properties: {
+            color: p.color, name: p.name, pid: p.id,
+            from: a.place, to: b.place, y0: a.year, y1: b.year,
+            a0: ageAt(p, a.year), a1: ageAt(p, b.year), dyn: p.dynasty || ""
+          },
+          geometry: {
+            type: "LineString",
+            /* 直接切取渲染曲线上的对应段，保证命中位置与实际画的线重合 */
+            coordinates: segPts
+          }
+        });
+      }
     });
-    routeCache = { t: t, lines: lines, tips: tips };
+    routeCache = { t: t, lines: lines, tips: tips, segs: segs };
     return routeCache;
+  }
+
+  /* 当年年龄：生年取自 poets.life[0]，无生年则返回 null */
+  function ageAt(p, year) {
+    var life = p.life;
+    if (Object.prototype.toString.call(life) === "[object Array]" && life.length && life[0]) {
+      var b = parseInt(life[0], 10);
+      if (!isNaN(b) && year) return year - b;
+    }
+    return null;
   }
 
   function routeFC(t) {
@@ -380,6 +436,10 @@
 
   function tipFC(t) {
     return { type: "FeatureCollection", features: buildRoutes(t).tips };
+  }
+
+  function segFC(t) {
+    return { type: "FeatureCollection", features: buildRoutes(t).segs };
   }
 
   /* 每站诗词数缓存：dotFC 在生长动画里可能逐帧调用，不能每次重算诗库匹配 */
@@ -543,7 +603,7 @@
       syncMarkers();
     });
     map.on("error", function () { /* 静默 */ });
-    map.on("movestart", function () { applyMoveLite(true); });
+    map.on("movestart", function () { applyMoveLite(true); tooltipEl.hidden = true; });
     /* 移动中不再逐帧 jumpTo 钳制相机（拖动顿挫的主因），只在 moveend 钳一次；
      * 移动期间顺带卸掉大模糊图层的填充开销 */
     map.on("moveend", function () {
@@ -573,6 +633,7 @@
     map.addSource("dao", { type: "geojson", data: daoFC(), tolerance: 0.2 });
     map.addSource("zhou", { type: "geojson", data: zhouFC(), tolerance: 0.2 });
     map.addSource("route", { type: "geojson", data: emptyFC(), tolerance: 0.5, lineMetrics: true });
+    map.addSource("route-seg", { type: "geojson", data: emptyFC(), tolerance: 0.5 });
     map.addSource("tip", { type: "geojson", data: emptyFC() });
     map.addSource("dot", { type: "geojson", data: emptyFC() });
     map.addSource("frame", {
@@ -832,6 +893,16 @@
       },
       paint: { "icon-opacity": 0.85 }
     });
+    /* 轨迹命中层：透明不可见，只用于鼠标悬停判定"压在哪一段行迹上" */
+    map.addLayer({
+      id: "route-hit", type: "line", source: "route-seg",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": "#ffffff",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 3, 12, 8, 18],
+        "line-opacity": 0.01
+      }
+    });
     map.addLayer({
       id: "dot-halo", type: "circle", source: "dot",
       paint: {
@@ -968,9 +1039,10 @@
     if (!map || !ready) return;
     routeCache.t = -1;
     if (map.getSource("route")) map.getSource("route").setData(routeFC(state.grow));
+    if (map.getSource("route-seg")) map.getSource("route-seg").setData(segFC(state.grow));
     if (map.getSource("tip")) map.getSource("tip").setData(tipFC(state.grow));
     if (map.getSource("dot")) map.getSource("dot").setData(dotFC(state.grow));
-    ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-arrow", "route-tip"].forEach(function (id) {
+    ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-arrow", "route-tip", "route-hit"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRoute ? "visible" : "none");
     });
     if (map.getLayer("grid-line")) map.setLayoutProperty("grid-line", "visibility", state.showGrid ? "visible" : "none");
@@ -1342,6 +1414,48 @@
       var s = p.stops[f.properties.si];
       if (s) openPoet(s);
     });
+    /* 悬停轨迹线：显示是谁、哪一年、当时多少岁、从哪到哪 */
+    map.on("mousemove", "route-hit", function (e) {
+      if (map.isMoving() || map.isZooming() || state.playing) { tooltipEl.hidden = true; return; }
+      /* 点位优先：压在站点上时交给 dot 的 tooltip */
+      var onDot = map.queryRenderedFeatures(e.point, { layers: ["dot"] }).length > 0;
+      if (onDot) return;
+      var f = e.features && e.features[0];
+      if (!f) return;
+      var pr = f.properties;
+      var y0 = pr.y0, y1 = pr.y1, a0 = pr.a0, a1 = pr.a1;
+      var yr = (y0 === y1 || !y1) ? (y0 + " 年") : (y0 + " — " + y1 + " 年");
+      var age = "";
+      if (a0 !== null && a0 !== undefined && a0 > 0 && a0 < 120) {
+        age = (a1 !== null && a1 !== undefined && a1 > 0 && a1 < 120 && a1 !== a0)
+          ? ("时年 " + a0 + " → " + a1 + " 岁")
+          : ("时年 " + a0 + " 岁");
+      }
+      var r = mapShell.getBoundingClientRect();
+      tooltipEl.innerHTML =
+        '<div style="color:' + esc(pr.color || "#c9a24a") + ';font-size:12px;font-weight:600">' +
+        esc(pr.name) + (pr.dyn ? '　<span style="color:#8aa0b4;font-weight:400">' + esc(pr.dyn) + "</span>" : "") + "</div>" +
+        '<div style="color:#e8c66a">' + esc(yr) + (age ? "　" + age : "") + "</div>" +
+        '<div style="color:#c8d2dc;margin-top:2px">' + esc(pr.from) + " → " + esc(pr.to) + "</div>" +
+        '<div style="color:#8aa0b4;margin-top:3px;font-size:11px">点击该段线可看两站详情</div>';
+      tooltipEl.hidden = false;
+      var left = e.point.x + 14;
+      if (left > r.width - 250) left = Math.max(6, e.point.x - 240);
+      tooltipEl.style.left = left + "px";
+      tooltipEl.style.top = Math.max(e.point.y - 62, 6) + "px";
+      map.getCanvas().style.cursor = "pointer";
+    });
+    map.on("mouseleave", "route-hit", function () {
+      tooltipEl.hidden = true;
+      map.getCanvas().style.cursor = "";
+    });
+    map.on("click", "route-hit", function (e) {
+      var f = e.features && e.features[0];
+      if (!f) return;
+      var p = byId[f.properties.pid];
+      if (!p) return;
+      openPath(f.properties.pid, f.properties.from, f.properties.to);
+    });
   }
 
   /* ---------- 诗人弹窗 ---------- */
@@ -1412,6 +1526,48 @@
     if (!rows) return "";
     return '<div class="miss"><div class="miss-hd">' + esc(poetName || "") +
       (year ? " · " + year + " 年" : "") + " 其他相关篇目</div>" + rows + "</div>";
+  }
+
+  /* 点击轨迹段：这一段是从哪一站走到哪一站 */
+  function openPath(pid, from, to) {
+    var p = byId[pid];
+    if (!p) return;
+    var stops = (p.stops || []).slice().sort(function (x, y) { return x.year - y.year; });
+    var k = -1;
+    for (var i = 1; i < stops.length; i++) {
+      if (stops[i - 1].place === from && stops[i].place === to) { k = i; break; }
+    }
+    if (k < 0) {
+      if (stops.length) {
+        if (!stops[0]._poet) stops[0]._poet = p;
+        if (stops[0]._i === undefined) stops[0]._i = 0;
+        openPoet(stops[0]);
+      }
+      return;
+    }
+    var a = stops[k - 1], b = stops[k];
+    var aa = ageAt(p, a.year), ab = ageAt(p, b.year);
+    var html = "<h3>" + esc(p.name) + " · " + esc(a.place) + " → " + esc(b.place) + "</h3>" +
+      '<div class="sub">' + esc(p.dynasty) + " · " + esc(lifeText(p.life)) + " · 第 " + k + " 程</div>" +
+      '<div class="kv"><b>行 程</b><span>' + esc(a.place) + " → " + esc(b.place) + "</span></div>" +
+      '<div class="kv"><b>时 间</b><span>' + a.year + (b.year !== a.year ? " — " + b.year : "") + " 年</span></div>";
+    if (aa !== null) {
+      html += '<div class="kv"><b>年 龄</b><span>启程 ' + aa + " 岁" +
+        (ab !== null && ab !== aa ? "，抵达 " + ab + " 岁" : "") + "</span></div>";
+    }
+    [[a, "启 程"], [b, "抵 达"]].forEach(function (pair) {
+      var s = pair[0];
+      html += '<div class="kv"><b>' + pair[1] + "</b><span>" + s.year + " 年 · " + esc(s.place) +
+        "（今 " + esc(s.modern || s.place) + "）<br>" + esc(s.event || "—") + "<br>" +
+        '<button class="place-link" data-place="' + esc(s.place) + '">看「' + esc(s.place) + "」全部诗词</button></span></div>";
+    });
+    [a, b].forEach(function (s) {
+      var sp = poemsSplit(p, s.works);
+      sp.poems.forEach(function (w) { html += poemHTML(w, s.year + " 年 · " + s.place, 0); });
+      html += missHTML(sp.miss, s.year + " 年 · " + s.place, 0);
+    });
+    $("modalBody").innerHTML = html;
+    $("modal").hidden = false;
   }
 
   function openPoet(s) {
