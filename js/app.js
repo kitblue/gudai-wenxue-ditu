@@ -8,6 +8,8 @@
   var DATA = window.TANGSHI_DATA || { range: [700, 1210], poets: [] };
   var GEO = window.TANGSHI_GEO || [];
   var POEMS = window.TANGSHI_POEMS || null;
+  /* 补全文库：行迹数据里只存题名的作品，用这里的正文兜底（按诗人+题名索引） */
+  var TEXTS = window.TANGSHI_TEXTS || {};
   var HASGL = !!(window.maplibregl);
 
   /* 图幅：覆盖陇右至东海、渤海至南海，四周留出活动余量，不再局促 */
@@ -495,60 +497,119 @@
   }
 
   /* 每段等量采样，故 truncate 的"按段比例"正好等于"按行程进度"，播放动画无需另作处理 */
-  var routeCache = { t: -1, lines: null, tips: null, segs: null, paths: null };
+  /* 两级缓存：
+   *   poetRouteCache —— 单个诗人的曲线与弧长参数化（只随"年份区间"变化，与谁被选中无关）；
+   *   routeCache     —— 当前可见组合拼装后的要素（随 可见集合 + 年份区间 + 生长进度 变化）。
+   * 勾选/取消一位诗人时，其余诗人的曲线直接命中缓存，刷新从数百毫秒降到毫秒级。 */
+  var routeCache = { key: "", lines: null, tips: null, segs: null, paths: null };
+  var poetRouteCache = Object.create(null);
+
+  /* 以「可见站点索引集合」作为单诗人的失效签名：
+     播放时年份每帧都在推进，但只有真的跨入新站点时曲线才需要重算，
+     用它做签名可避免每帧重建全部曲线（这正是原先选人后刷新一顿一顿的根因之一）。 */
+  function poetSig(p) {
+    var s = "", n = 0;
+    for (var i = 0; i < p.stops.length; i++) {
+      if (stopVisible(p.stops[i])) { s += i + ","; n += 1; }
+    }
+    return n + ":" + s;
+  }
+
+  function poolSig(poets) {
+    var out = "";
+    for (var i = 0; i < poets.length; i++) out += poets[i].id + "@" + poetSig(poets[i]) + ";";
+    return out;
+  }
+
+  function poetRoute(p, sig) {
+    var ent = poetRouteCache[p.id];
+    if (ent && ent.sig === sig) return ent;
+    var seq = sortedStops(p).filter(stopVisible);
+    if (seq.length < 2) {
+      ent = { sig: sig, empty: true };
+      poetRouteCache[p.id] = ent;
+      return ent;
+    }
+    var curve = smoothPath(seq.map(function (s) { return [s.lon, s.lat]; }), SMOOTH_PER);
+    /* 弧长参数化：流动光点沿线匀速取点，与渲染曲线同源，光点绝不会偏离线外 */
+    var kxLen = Math.cos(((seq[0].lat + seq[seq.length - 1].lat) / 2) * Math.PI / 180) || 1;
+    var cum = [0], totalLen = 0;
+    for (var cq = 1; cq < curve.length; cq++) {
+      totalLen += distPlane(curve[cq - 1], curve[cq], kxLen);
+      cum.push(totalLen);
+    }
+    ent = {
+      sig: sig, empty: false, p: p, seq: seq, curve: curve, cum: cum, total: totalLen,
+      icon: "flow-" + p.id, off: phaseSeed(p.id), color: p.color,
+      name: p.name, pid: p.id, dyn: p.dynasty || "", full: null
+    };
+    poetRouteCache[p.id] = ent;
+    return ent;
+  }
+
+  /* 单个诗人在某生长进度下的要素；进度到 1 之后结果固定，缓存一次反复复用 */
+  function poetFeatures(ent, t) {
+    if (t >= 1) { if (!ent.full) ent.full = buildPoetFeatures(ent, 1); return ent.full; }
+    return buildPoetFeatures(ent, t);
+  }
+
+  function buildPoetFeatures(ent, t) {
+    var seq = ent.seq, curve = ent.curve, lines = [], tips = [], segs = [];
+    var coords = truncate(curve, t);
+    if (coords.length < 2) return null;
+    lines.push({
+      type: "Feature",
+      properties: { color: ent.color, name: ent.name, pid: ent.pid },
+      geometry: { type: "LineString", coordinates: coords }
+    });
+    tips.push({
+      type: "Feature",
+      properties: { color: ent.color, pid: ent.pid },
+      geometry: { type: "Point", coordinates: coords[coords.length - 1] }
+    });
+    /* 供悬停命中的逐段要素：每相邻两站一段，带年份与当年年龄；按生长进度截断，未画出的段不参与命中 */
+    var totalStep = (seq.length - 1) * SMOOTH_PER;
+    for (var i = 1; i < seq.length; i++) {
+      var a = seq[i - 1], b = seq[i];
+      var s0 = (i - 1) * SMOOTH_PER, s1 = i * SMOOTH_PER;
+      var localT = t >= 1 ? 1 : (t * totalStep - s0) / (s1 - s0);
+      if (localT <= 0.02) continue;
+      var segPts = truncate(curve.slice(s0, s1 + 1), localT > 1 ? 1 : localT);
+      if (segPts.length < 2) continue;
+      segs.push({
+        type: "Feature",
+        properties: {
+          color: ent.color, name: ent.name, pid: ent.pid,
+          from: a.place, to: b.place, y0: a.year, y1: b.year,
+          a0: ageAt(ent.p, a.year), a1: ageAt(ent.p, b.year), dyn: ent.dyn
+        },
+        geometry: {
+          type: "LineString",
+          /* 直接切取渲染曲线上的对应段，保证命中位置与实际画的线重合 */
+          coordinates: segPts
+        }
+      });
+    }
+    return { lines: lines, tips: tips, segs: segs };
+  }
 
   function buildRoutes(t) {
-    if (routeCache.t === t && routeCache.lines) return routeCache;
+    var poets = visiblePoets();
+    var sigs = poets.map(poetSig);
+    var key = t + "|" + poets.map(function (p, i) { return p.id + "@" + sigs[i]; }).join(";");
+    if (routeCache.key === key && routeCache.lines) return routeCache;
     var lines = [], tips = [], segs = [], paths = [];
-    visiblePoets().forEach(function (p) {
-      var seq = sortedStops(p).filter(stopVisible);
-      if (seq.length < 2) return;
-      var curve = smoothPath(seq.map(function (s) { return [s.lon, s.lat]; }), SMOOTH_PER);
-      /* 弧长参数化：流动光点沿线匀速取点，与渲染曲线同源，光点绝不会偏离线外 */
-      var kxLen = Math.cos(((seq[0].lat + seq[seq.length - 1].lat) / 2) * Math.PI / 180) || 1;
-      var cum = [0], totalLen = 0;
-      for (var cq = 1; cq < curve.length; cq++) {
-        totalLen += distPlane(curve[cq - 1], curve[cq], kxLen);
-        cum.push(totalLen);
-      }
-      paths.push({ coords: curve, cum: cum, total: totalLen, icon: "flow-" + p.id, off: phaseSeed(p.id), color: p.color });
-      var coords = truncate(curve, t);
-      if (coords.length < 2) return;
-      lines.push({
-        type: "Feature",
-        properties: { color: p.color, name: p.name, pid: p.id },
-        geometry: { type: "LineString", coordinates: coords }
-      });
-      tips.push({
-        type: "Feature",
-        properties: { color: p.color, pid: p.id },
-        geometry: { type: "Point", coordinates: coords[coords.length - 1] }
-      });
-      /* 供悬停命中的逐段要素：每相邻两站一段，带年份与当年年龄；按生长进度截断，未画出的段不参与命中 */
-      var totalStep = (seq.length - 1) * SMOOTH_PER;
-      for (var i = 1; i < seq.length; i++) {
-        var a = seq[i - 1], b = seq[i];
-        var s0 = (i - 1) * SMOOTH_PER, s1 = i * SMOOTH_PER;
-        var localT = t >= 1 ? 1 : (t * totalStep - s0) / (s1 - s0);
-        if (localT <= 0.02) continue;
-        var segPts = truncate(curve.slice(s0, s1 + 1), localT > 1 ? 1 : localT);
-        if (segPts.length < 2) continue;
-        segs.push({
-          type: "Feature",
-          properties: {
-            color: p.color, name: p.name, pid: p.id,
-            from: a.place, to: b.place, y0: a.year, y1: b.year,
-            a0: ageAt(p, a.year), a1: ageAt(p, b.year), dyn: p.dynasty || ""
-          },
-          geometry: {
-            type: "LineString",
-            /* 直接切取渲染曲线上的对应段，保证命中位置与实际画的线重合 */
-            coordinates: segPts
-          }
-        });
-      }
+    poets.forEach(function (p, pi) {
+      var ent = poetRoute(p, sigs[pi]);
+      if (ent.empty) return;
+      paths.push({ coords: ent.curve, cum: ent.cum, total: ent.total, icon: ent.icon, off: ent.off, color: ent.color });
+      var f = poetFeatures(ent, t);
+      if (!f) return;
+      for (var i = 0; i < f.lines.length; i++) lines.push(f.lines[i]);
+      for (var j = 0; j < f.tips.length; j++) tips.push(f.tips[j]);
+      for (var k = 0; k < f.segs.length; k++) segs.push(f.segs[k]);
     });
-    routeCache = { t: t, lines: lines, tips: tips, segs: segs, paths: paths };
+    routeCache = { key: key, lines: lines, tips: tips, segs: segs, paths: paths };
     return routeCache;
   }
 
@@ -562,16 +623,20 @@
     return null;
   }
 
-  function routeFC(t) {
-    return { type: "FeatureCollection", features: buildRoutes(t).lines };
-  }
+  /* 要素数组直接取自缓存，同一组合反复刷新时是同一个数组对象，
+     下面 pushSrc 据此跳过重复的 setData（每次 setData 都要重新解析并重建瓦片，是刷新卡顿的大头） */
+  function routeFeatures(t) { return buildRoutes(t).lines; }
+  function tipFeatures(t) { return buildRoutes(t).tips; }
+  function segFeatures(t) { return buildRoutes(t).segs; }
 
-  function tipFC(t) {
-    return { type: "FeatureCollection", features: buildRoutes(t).tips };
-  }
-
-  function segFC(t) {
-    return { type: "FeatureCollection", features: buildRoutes(t).segs };
+  var srcLast = Object.create(null);
+  function pushSrc(id, features) {
+    if (!map || !ready) return;
+    var src = map.getSource(id);
+    if (!src) return;
+    if (srcLast[id] === features) return;
+    srcLast[id] = features;
+    src.setData({ type: "FeatureCollection", features: features });
   }
 
   /* ---------- 轨迹流动光点 ----------
@@ -694,10 +759,16 @@
     return v;
   }
 
+  /* 点位集合缓存：可见集合与年份区间不变时返回同一个对象，刷新时可直接跳过 setData */
+  var dotCache = { key: "", fc: null };
+
   function dotFC(t) {
     var tt = t === undefined ? 1 : t;
+    var poets = visiblePoets();
+    var key = tt + "|" + poolSig(poets);
+    if (dotCache.key === key && dotCache.fc) return dotCache.fc;
     var feats = [];
-    visiblePoets().forEach(function (p) {
+    poets.forEach(function (p) {
       var seq = sortedStops(p).filter(stopVisible);
       var keep = tt >= 1 ? seq.length : Math.min(seq.length, Math.max(1, Math.floor((seq.length - 1) * tt) + 1));
       seq.slice(0, keep).forEach(function (s) {
@@ -713,7 +784,8 @@
         });
       });
     });
-    return { type: "FeatureCollection", features: feats };
+    dotCache = { key: key, fc: { type: "FeatureCollection", features: feats } };
+    return dotCache.fc;
   }
 
   /* ---------- 边界与相机 ---------- */
@@ -851,8 +923,10 @@
     map.on("moveend", function () {
       applyMoveLite(false);
       clampCenter();
-      syncMarkers();
-      tuneZoom();
+      /* 手势结束后视野变了，标注必须按新投影重算一次 */
+      decorDone = "";
+      decorDirty = true;
+      flushDecor();
     });
 
     if (typeof ResizeObserver !== "undefined") {
@@ -1450,13 +1524,36 @@
   }
 
   /* ---------- 刷新画面 ---------- */
+  /* 同一帧内多次 refresh（快速勾选、拖时间轴、播放）合并为一次绘制 */
+  var refreshRaf = null;
+
   function refresh() {
     if (!map || !ready) return;
-    routeCache.t = -1;
-    if (map.getSource("route")) map.getSource("route").setData(routeFC(state.grow));
-    if (map.getSource("route-seg")) map.getSource("route-seg").setData(segFC(state.grow));
-    if (map.getSource("tip")) map.getSource("tip").setData(tipFC(state.grow));
-    if (map.getSource("dot")) map.getSource("dot").setData(dotFC(state.grow));
+    if (refreshRaf !== null) return;
+    refreshRaf = requestAnimationFrame(function () {
+      refreshRaf = null;
+      doRefresh();
+    });
+  }
+
+  function doRefresh() {
+    if (!map || !ready) return;
+    /* 第一层：轨迹线、分段、光点、图层显隐——切换人物时要求立刻可见，先画 */
+    paintRoute();
+    /* 第二层：地名标注、行政区切换、图例与时间轴——稍后补齐，不挡住轨迹出现 */
+    scheduleDecor();
+  }
+
+  function paintRoute() {
+    /* 轨迹要素来自缓存：命中缓存时是同一数组对象，pushSrc 会跳过重复上传 */
+    pushSrc("route", routeFeatures(state.grow));
+    pushSrc("route-seg", segFeatures(state.grow));
+    pushSrc("tip", tipFeatures(state.grow));
+    var dfc = dotFC(state.grow);
+    if (srcLast["dot"] !== dfc) {
+      srcLast["dot"] = dfc;
+      if (map.getSource("dot")) map.getSource("dot").setData(dfc);
+    }
     ["route-glow", "route-casing", "route-line", "route-hi", "route-sheen", "route-flow", "route-tip", "route-hit"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRoute ? "visible" : "none");
     });
@@ -1465,6 +1562,49 @@
     ["lake-fill", "lake-line", "river-glow", "river-casing", "river-fill", "river-shine"].forEach(function (id) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", (state.showRivers && !satOn()) ? "visible" : "none");
     });
+  }
+
+  /* 第二层的合并调度：多次 refresh 只补一次；拖动/缩放手势进行中不排标注，
+     等手势停下（moveend / zoomend）再一次性补齐，避免每一帧都算一遍碰撞检测 */
+  var decorRaf = null, decorDirty = false;
+
+  function decorSig() {
+    return [
+      poolSig(visiblePoets()),
+      Math.round((map ? map.getZoom() : 0) * 100),
+      state.adminDyn,
+      state.showLabels ? 1 : 0,
+      state.showRivers ? 1 : 0,
+      state.showTang ? 1 : 0,
+      state.showGrid ? 1 : 0,
+      state.showRoute ? 1 : 0,
+      satOn() ? 1 : 0,
+      state.onlyRange ? state.from + "-" + state.to : "0",
+      state.grow
+    ].join("|");
+  }
+  var decorDone = "";
+
+  function scheduleDecor() {
+    decorDirty = true;
+    if (decorRaf !== null) return;
+    decorRaf = requestAnimationFrame(function () {
+      decorRaf = null;
+      flushDecor();
+    });
+  }
+
+  function flushDecor() {
+    if (!decorDirty || !map || !ready) return;
+    if (map.isMoving() || map.isZooming()) return; /* 等手势结束，moveend 会再来一次 */
+    decorDirty = false;
+    var sig = decorSig();
+    if (sig === decorDone) return; /* 与上次完全相同则不重算标注 */
+    decorDone = sig;
+    paintDecor();
+  }
+
+  function paintDecor() {
     syncAdminDyn();
     updateStat();
     syncMarkers();
@@ -2030,6 +2170,11 @@
           if (String(lib.poems[i].title).replace(/[《》]/g, "").trim() === key) { found = lib.poems[i]; break; }
         }
       }
+      if (!found) {
+        /* 诗库未收录时，回落到补全文库（按诗人名 + 题名精确匹配） */
+        var pool = TEXTS[p.name] || null;
+        if (pool && pool[key]) found = { title: key, text: pool[key] };
+      }
       if (found) poems.push(found); else miss.push(key);
     });
     return { poems: poems, miss: miss };
@@ -2044,14 +2189,57 @@
 
   var TRANS = window.TANGSHI_TRANS || {};
 
+  /* ---------- 古籍全文库：每篇作品的「查看全文」入口 ---------- */
+  var FULLTEXT = window.GUJI_FULL || {};
+
+  function fullKeyOf(t) {
+    return String(t == null ? "" : t).replace(/[《》]/g, "")
+      .replace(/[（(][^）)]{0,12}[）)]/g, "").replace(/\s+/g, "").trim();
+  }
+
+  function fullTextOf(title) {
+    var k = fullKeyOf(title);
+    if (!k) return null;
+    if (FULLTEXT[k]) return FULLTEXT[k];
+    if (k.indexOf("·") > 0) {
+      var p = k.split("·");
+      var cand = [p[p.length - 1], p[0], p.slice(1).join("·"), p.slice(0, -1).join("·"), p[0] + "·" + p[p.length - 1]];
+      for (var i = 0; i < cand.length; i++) {
+        if (cand[i] && FULLTEXT[cand[i]]) return FULLTEXT[cand[i]];
+      }
+    }
+    return null;
+  }
+
+  function fullChars(o) {
+    return o ? String(o.t || "").replace(/\s/g, "").length : 0;
+  }
+
+  function fullLinkHTML(title) {
+    var k = fullKeyOf(title);
+    if (!k) return "";
+    var it = fullTextOf(k), n = fullChars(it);
+    return '<a class="full-link' + (it ? "" : " pending") + '" data-full="' + esc(k) +
+      '" href="javascript:void(0)">' + (it ? "查看全文" : "全文待补") +
+      (n ? '<i class="fl-n">' + n + " 字</i>" : "") + "</a>";
+  }
+
   function poemHTML(w, poetName, year) {
     if (!w || !w.title || String(w.title).trim() === "undefined") return "";
-    var key = String(w.title).replace(/[《》]/g, "").trim();
-    var tr = TRANS[key] || TRANS[w.title] || "";
+    var raw = String(w.title).replace(/[《》]/g, "").trim();
+    var key = raw;
+    var ft = fullTextOf(key), fn = fullChars(ft);
+    var disp = ft ? raw.replace(/[（(][^）)]*节选[^）)]*[）)]/g, "").trim() : raw;
+    var tr = TRANS[key] || TRANS[disp] || TRANS[w.title] || "";
     var by = poetName ? '<span class="by">' + esc(poetName) + (year ? " · " + year + " 年" : "") + "</span>" : "";
+    var body = String(w.text || "").replace(/\s/g, "").length;
+    var note = "";
+    if (ft && body < fn * 0.85) {
+      note = '<div class="excerpt-note">此条原为节选（' + body + " 字），全文共 " + fn + " 字，点击右上「查看全文」读完整篇目。</div>";
+    }
     return '<div class="poem">' +
-      '<div class="ttl">《' + esc(w.title) + "》" + by + "</div>" +
-      '<div class="orig">' + escLines(w.text) + "</div>" +
+      '<div class="ttl">《' + esc(disp) + "》" + by + fullLinkHTML(key) + "</div>" +
+      '<div class="orig">' + escLines(w.text) + "</div>" + note +
       (tr ? '<div class="trans"><i>译</i>' + escLines(tr) + "</div>"
           : '<div class="trans none">此篇译文待补</div>') +
       "</div>";
@@ -2068,10 +2256,12 @@
       var nm = titleOf(t).replace(/[《》]/g, "").trim();
       if (!nm || nm === "undefined") return "";
       var tr = TRANS[nm] || "";
+      var it = fullTextOf(nm);
       return '<div class="miss-row"><b>《' + esc(nm) + "》</b>" +
-        '<em>' + workKind(nm) + "</em>" +
+        '<em>' + workKind(nm) + "</em>" + fullLinkHTML(nm) +
         (tr ? '<div class="miss-tr"><i>大 意</i>' + esc(tr) + "</div>"
-            : '<span class="note">本库暂未收录全文，仅见篇名</span>') + "</div>";
+            : (it ? '<span class="note ok">全文已收录（' + fullChars(it) + " 字），点击「查看全文」阅读</span>"
+                  : '<span class="note">本库暂未收录全文，仅见篇名</span>')) + "</div>";
     }).join("");
     if (!rows) return "";
     return '<div class="miss"><div class="miss-hd">' + esc(poetName || "") +
@@ -2729,12 +2919,15 @@
       var visN = countVisibleStops();
       if (visN !== playVisCount) {
         playVisCount = visN;
-        routeCache.t = -1;
-        if (map.getSource("route")) map.getSource("route").setData(routeFC(1));
-        if (map.getSource("route-seg")) map.getSource("route-seg").setData(segFC(1));
-        if (map.getSource("tip")) map.getSource("tip").setData(tipFC(1));
+        pushSrc("route", routeFeatures(1));
+        pushSrc("route-seg", segFeatures(1));
+        pushSrc("tip", tipFeatures(1));
+        var pfc = dotFC(1);
+        if (srcLast["dot"] !== pfc) {
+          srcLast["dot"] = pfc;
+          if (map.getSource("dot")) map.getSource("dot").setData(pfc);
+        }
       }
-      if (map.getSource("dot")) map.getSource("dot").setData(dotFC());
     }
     updateStat(); drawReadout(); drawTimeline();
     if (state.to >= DATA.range[1]) { stopPlay(); return; }
@@ -2799,6 +2992,63 @@
     drawLegend();
     updateStat();
   }
+
+  /* ---------- 全文阅读面板 ---------- */
+  function ensureReader() {
+    var el = $("fullReader");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "fullReader";
+    el.className = "reader-mask";
+    el.innerHTML =
+      '<div class="reader">' +
+      '<div class="reader-hd"><b id="readerTitle"></b>' +
+      '<a id="readerClose" class="reader-x" href="javascript:void(0)">×</a></div>' +
+      '<div class="reader-src" id="readerSrc"></div>' +
+      '<div class="reader-body" id="readerBody"></div>' +
+      "</div>";
+    document.body.appendChild(el);
+    el.addEventListener("click", function (e) {
+      if (e.target === el || (e.target && e.target.id === "readerClose")) closeReader();
+    });
+    return el;
+  }
+
+  function closeReader() {
+    var el = $("fullReader");
+    if (el) el.style.display = "none";
+  }
+
+  function openFullText(title) {
+    var nm = fullKeyOf(title) || String(title || "");
+    var item = fullTextOf(title);
+    ensureReader();
+    $("readerTitle").textContent = "《" + nm + "》";
+    $("readerSrc").textContent = item ? ("全文据 " + (item.s || "通行本") + " 校录") : "";
+    var body = $("readerBody");
+    if (!item) {
+      body.innerHTML = '<p class="reader-none">本文库暂收该篇节选或仅存篇名，全文正在据通行本补录。</p>';
+    } else {
+      body.innerHTML = String(item.t).split(/\n+/).filter(function (x) { return x.trim(); })
+        .map(function (x) { return "<p>" + esc(x.trim()) + "</p>"; }).join("");
+    }
+    var el = $("fullReader");
+    el.style.display = "flex";
+    body.scrollTop = 0;
+  }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target;
+    var a = t && t.closest ? t.closest("[data-full]") : null;
+    if (!a) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openFullText(a.getAttribute("data-full"));
+  }, true);
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeReader();
+  });
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
   else init();
