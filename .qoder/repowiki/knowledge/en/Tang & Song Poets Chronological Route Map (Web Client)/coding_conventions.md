@@ -1,0 +1,5 @@
+- All external datasets are consumed from globally assigned variables (`window.TANGSHI_DATA`, `window.TANGSHI_GEO`, `window.TANGSHI_POEMS`, `window.TANGSHI_TRANS`, `window.TANGSHI_TANG`, `window.TANGSHI_SONG`) rather than imported modules.
+- Each renderer wraps its logic in an IIFE with `'use strict';` and reads globals with a fallback default (`|| { ... }`) so the app degrades gracefully when a dependency is missing.
+- UI state is held in a single `state` object whose boolean flags (`showRoute`, `showLabels`, `showGrid`, `showRivers`, `onlyRange`, `playing`) drive re-rendering via a central `render()` call after every input handler.
+- Geographic coordinates are stored as `[lon, lat]` pairs and converted to screen space through small `px(lon)` / `py(lat)` helpers using a fixed mercator-like projection centered on China.
+- Poet selection is toggled through a `state.sel[id]` map keyed by `p.id`, and the poet list DOM reflects it via a `poet-item` element with an `on` class.

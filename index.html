@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a1017">
-<title>唐宋诗人·词人编年足迹地图 · 唐道宋路 · 离线版</title>
+<title>古代诗词地图 · 诗人词家编年足迹 · 离线版</title>
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -12,10 +12,10 @@
 <header class="topbar">
   <div class="brand">
     <button type="button" class="side-toggle" id="btnSide" aria-label="打开面板">☰</button>
-    <span class="seal">唐<br>宋</span>
+    <span class="seal">诗<br>卷</span>
     <div class="brand-txt">
-      <h1>唐宋诗人·词人编年足迹地图</h1>
-      <p>唐道宋路 · 干支纪年 · 行迹轨迹 · 诗词对照</p>
+      <h1>古代诗词地图</h1>
+      <p>诗人词家编年足迹 · 十五国风至明清小说戏曲 · 上起西周 · 下讫清中叶</p>
     </div>
   </div>
   <div class="meta" id="globalMeta">—</div>
@@ -24,8 +24,8 @@
 <main class="layout">
   <aside class="sidebar" id="sidebar">
     <section class="panel">
-      <h2>诗人</h2>
-      <input type="search" class="search" id="poetSearch" placeholder="搜索诗人姓名 / 地名" autocomplete="off">
+      <h2>历代文学家</h2>
+      <input type="search" class="search" id="poetSearch" placeholder="搜索文学家 / 朝代 / 体裁 / 地名" autocomplete="off">
       <div class="poet-list" id="poetList"></div>
       <div class="row-btns">
         <button type="button" class="btn" id="btnAll">全选</button>
@@ -37,8 +37,8 @@
       <h2>年份区间</h2>
       <div class="year-readout"><span id="yearFrom">—</span><span class="sep">至</span><span id="yearTo">—</span></div>
       <div class="slider-wrap">
-        <input type="range" id="rangeFrom" min="700" max="1210" value="700" aria-label="起始年">
-        <input type="range" id="rangeTo" min="700" max="1210" value="1210" aria-label="结束年">
+        <input type="range" id="rangeFrom" min="-1046" max="1800" value="-1046" aria-label="起始年">
+        <input type="range" id="rangeTo" min="-1046" max="1800" value="1800" aria-label="结束年">
       </div>
       <label class="chk"><input type="checkbox" id="onlySelectedRange" checked> 仅显示区间内点位</label>
     </section>
@@ -49,13 +49,13 @@
       <p class="hint">下拉可选四套纸本底图与卫星影像。纸本底图完全由代码矢量绘制（陆块、山脉、河网湖泊、经纬网），不加载位图，断网可用；选「卫星影像」后改为在线加载影像瓦片，需联网。</p>
     </section>
 
-    <details class="panel panel-fold">
+    <details class="panel panel-fold" open>
       <summary><h2>显示</h2></summary>
-      <label class="chk"><input type="checkbox" id="showRoute"> 足迹轨迹（曲线＋流动光点）</label>
+      <label class="chk"><input type="checkbox" id="showRoute" checked> 足迹轨迹（曲线＋流动光点）</label>
       <label class="chk"><input type="checkbox" id="showLabels" checked> 地名 / 山川 / 行政区标注</label>
       <label class="chk"><input type="checkbox" id="showGrid" checked> 经纬网格</label>
       <label class="chk"><input type="checkbox" id="showRivers" checked> 河网湖泊</label>
-      <label class="chk"><input type="checkbox" id="showTang" checked> 古代行政区划（唐道·宋路，随诗人朝代切换）</label>
+      <label class="chk"><input type="checkbox" id="showTang" checked> 古代行政区划（随朝代切换示意）</label>
       <p class="hint" id="adminHint">当前按「唐 · 十五道」着色。</p>
     </details>
 
@@ -89,7 +89,7 @@
 </main>
 
 <footer class="foot">
-  <span>数据来源：诗人年寿与行迹参考《旧唐书》《新唐书》《宋史》本传、傅璇琮《唐代诗人丛考》、谭其骧《中国历史地图集》等公开出版成果，点位取今地经纬度，仅供示意。</span>
+  <span>数据来源：诗人年寿与行迹参考《诗经》《楚辞》《旧唐书》《新唐书》《宋史》本传、傅璇琮《唐代诗人丛考》、谭其骧《中国历史地图集》等公开出版成果，上起西周《诗经》十五国风，中历楚辞汉赋、魏晋南北朝诗、唐宋诗词，下讫元曲、明清戏曲词，点位取今地经纬度，仅供示意。</span>
   <span>底图为代码矢量绘制（省界取自 DataV.GeoAtlas 公开行政区划数据并本地简化，山脉为示意简化线，河网与湖泊来自 Natural Earth 1:10m 公有领域数据）；唐道、宋路均为示意性分区，按今省域近似归属，不作历史地理精确复原；本图为社区整理的非官方示例（非王兆鹏团队原始数据库），仅用于个人学习研究。卫星影像底图在底图下拉中选择，影像来自 Esri World Imagery（© Esri、Maxar、Earthstar Geographics 等），仅选择时在线加载。</span>
 </footer>
 
@@ -103,9 +103,9 @@
 <script src="vendor/maplibre-gl.js"></script>
 <script src="js/geo.js"></script>
 <script src="js/water.js"></script>
-  <script src="js/regions.js"></script>
-  <script src="js/tangdao.js"></script>
-  <script src="js/songdao.js"></script>
+<script src="js/regions.js"></script>
+<script src="js/tangdao.js"></script>
+<script src="js/songdao.js"></script>
 <script src="js/data.js"></script>
 <script src="js/data2.js"></script>
 <script src="js/data3.js"></script>
@@ -118,6 +118,8 @@
 <script src="js/data10.js"></script>
 <script src="js/data11.js"></script>
 <script src="js/data12.js"></script>
+<script src="js/data-ancient.js"></script>
+<script src="js/data-literature.js"></script>
 <script src="js/cbdb.js"></script>
 <script src="js/trans.js"></script>
 <script src="js/app.js"></script>

@@ -1,0 +1,8 @@
+schema_version: 1
+module_path: js
+title: Tang & Song Poets Chronological Route Map (Web Client)
+scope:
+    - js/
+source_files: []
+depends_on: []
+related_to: []

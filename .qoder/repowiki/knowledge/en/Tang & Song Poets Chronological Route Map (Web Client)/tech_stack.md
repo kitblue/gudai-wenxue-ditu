@@ -1,0 +1,1 @@
+Vanilla ES5 JavaScript with no bundler; optional MapLibre GL JS (`vendor/maplibre-gl.js`) for the WebGL backend, otherwise falls back to native SVG/DOM. Base map is fully code-generated (no tile or texture images), and province/route data is embedded as JSON globals.

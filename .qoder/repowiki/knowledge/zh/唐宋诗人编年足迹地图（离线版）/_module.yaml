@@ -1,0 +1,12 @@
+schema_version: 1
+module_path: ""
+title: 唐宋诗人编年足迹地图（离线版）
+scope:
+    - README.md
+    - .gitignore
+    - index.html
+    - css/
+    - js/
+source_files: []
+depends_on: []
+related_to: []

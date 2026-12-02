@@ -1,0 +1,1 @@
+Open the host HTML file directly in a browser — no build step. For full functionality place `vendor/maplibre-gl.js` next to the page; without it only the SVG legacy renderer is available. The timeline defaults to `window.TANGSHI_DATA.range` (700–1210).

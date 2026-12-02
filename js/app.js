@@ -1,4 +1,4 @@
-/* 唐宋诗人编年足迹地图 · WebGL 渲染与交互（MapLibre GL JS）
+/* 古代诗词地图 · 诗人词家编年足迹 · WebGL 渲染与交互（MapLibre GL JS）
  * 依赖：vendor/maplibre-gl.js、window.TANGSHI_GEO（省界）、window.TANGSHI_DATA（诗人行迹）、window.TANGSHI_POEMS（诗库，可选）
  * 底图：全代码矢量绘制（陆地/海域/山脉/江河/经纬网/图幅边框），不加载任何位图瓦片或纹理图片
  */
@@ -65,6 +65,27 @@
     }
   ];
 
+  /* ---------- 朝代顺序与文学体裁：侧栏分组 / 角标着色 ---------- */
+  /* 按历史先后排列；未列出的朝代归到「其他」 */
+  var DYN_ORDER = ["周", "战国", "汉魏", "东晋", "南朝", "北朝", "唐", "宋", "元", "明", "清"];
+  var DYN_ERA = {
+    "周": "先秦", "战国": "先秦", "汉魏": "汉魏六朝", "东晋": "汉魏六朝", "南朝": "汉魏六朝", "北朝": "汉魏六朝",
+    "唐": "唐", "宋": "宋", "元": "元", "明": "明清", "清": "明清"
+  };
+  /* 体裁角标：文字 / 主色（用于行内 badge 与轨迹着色） */
+  var KIND_META = {
+    "诗经": { t: "诗经", c: "#56a3a6" }, "楚辞": { t: "楚辞", c: "#a95fd6" },
+    "诗": { t: "诗", c: "#d3aa54" }, "词": { t: "词", c: "#c96fa0" }, "诗词": { t: "诗词", c: "#e0a26b" },
+    "曲": { t: "曲", c: "#5c9a6c" }, "赋": { t: "赋", c: "#c98f5a" }, "文": { t: "文", c: "#b09a6a" },
+    "子": { t: "诸子", c: "#9a8fc0" }, "史": { t: "史传", c: "#7f96a8" },
+    "文论": { t: "文论", c: "#6fa8a0" }, "笔记": { t: "笔记", c: "#96a86b" },
+    "小说": { t: "小说", c: "#c07f6a" }, "戏曲": { t: "戏曲", c: "#7fa86c" },
+    "诗·赋": { t: "诗赋", c: "#d0605f" }, "诗·文": { t: "诗文", c: "#8fae5c" }, "赋·诗": { t: "辞赋", c: "#9a8f5c" }
+  };
+  function kindMeta(p) {
+    return KIND_META[p && p.kind] || { t: (p && p.kind) || "文", c: (p && p.color) || "#9db3c6" };
+  }
+
   /* ---------- 河网与湖泊：取自 js/water.js（Natural Earth 1:10m，公有领域） ---------- */
   var WATER = window.TANGSHI_WATER || { rivers: [], lakes: [] };
 
@@ -86,29 +107,29 @@
 
   /* ---------- 状态 ---------- */
   var state = {
-    sel: {},
+    sel: {},              /* 诗人默认全部不选中 */
     from: DATA.range[0],
     to: DATA.range[1],
     onlyRange: true,
-    showRoute: false,
-    showLabels: true,
-    showGrid: true,
-    showRivers: true,
-    showTang: true,
+    showRoute: true,      /* 默认显示轨迹 */
+    showLabels: true,     /* 默认显示标注 */
+    showGrid: true,       /* 默认显示网格 */
+    showRivers: true,     /* 默认显示河网 */
+    showTang: true,       /* 默认显示古代行政区划 */
     playing: false,
     timer: null,
-    base: "ink",      /* 底图：ink/celadon/ochre/paper/sat */
-    skin: "ink",      /* 最近一次使用的纸本皮肤，卫星模式下沿用其配色 */
-    adminDyn: "唐",   /* 当前行政区划朝代：唐 / 宋，由可见诗人朝代自动推断 */
+    base: "ink",          /* 底图：ink/celadon/ochre/paper/sat */
+    skin: "ink",          /* 最近一次使用的纸本皮肤，卫星模式下沿用其配色 */
+    adminDyn: "唐",       /* 当前行政区划朝代：唐 / 宋，由可见诗人朝代自动推断 */
     grow: 1
   };
 
   var byId = {};
   var $ = function (id) { return document.getElementById(id); };
-  var mapShell, tooltipEl, timeline, markers = [], map = null, ready = false;
+  var mapShell, tooltipEl, timeline, map = null, ready = false;
   var skin = SKINS[0];
-  var markerByKey = {}, markerRaf = null, clampRaf = null;
-  var growRaf = null, resizeTimer = null;
+  var markerByKey = {};
+  var resizeTimer = null;
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
@@ -116,6 +137,12 @@
     });
   }
   function escLines(s) { return esc(s).replace(/\n/g, "<br>"); }
+
+  /* 年份显示：公元前以负数记录，展示为「前XXX」 */
+  function fmtYear(y) {
+    y = Math.round(Number(y) || 0);
+    return y < 0 ? "前" + Math.abs(y) : String(y);
+  }
 
   function emptyFC() { return { type: "FeatureCollection", features: [] }; }
 
@@ -305,17 +332,21 @@
     return out;
   }
 
+  /* 山脉绘法：沿主脊线生成连绵的"山峰串"——每个三角峰由「谷→峰→谷」三点构成，
+     峰顶沿脊线法向抬起、谷底回落到脊线，较原先等幅锯齿更像传统山水的 cum 峦意象。
+     峰高随山脉等级 w 缩放，密点保证缩放时山形连续不断。 */
   function mountainFC() {
     var feats = [];
     RANGES.forEach(function (r) {
-      var path = densify(r.pts, 0.22);
-      var zig = [], amp = 0.17, k = 0;
+      var path = densify(r.pts, 0.2);
+      var zig = [], amp = 0.16 * (r.w || 1);
       for (var i = 0; i < path.length; i++) {
         var a = path[Math.max(0, i - 1)], b = path[Math.min(path.length - 1, i + 1)];
         var dx = b[0] - a[0], dy = b[1] - a[1], len = Math.sqrt(dx * dx + dy * dy) || 1;
-        var nx = -dy / len, ny = dx / len;
-        var sgn = (k++ % 2 === 0) ? 1 : -1;
-        zig.push([path[i][0] + nx * amp * sgn, path[i][1] + ny * amp * sgn]);
+        var nx = -dy / len, ny = dx / len; /* 脊线法向 */
+        /* i%2: 偶数落谷(脊线上)，奇数抬峰——相邻三点即成一个 ▲ */
+        var lift = (i % 2 === 1) ? amp * (0.8 + 0.4 * ((i * 7) % 5) / 5) : 0;
+        zig.push([path[i][0] + nx * lift, path[i][1] + ny * lift]);
       }
       feats.push({ type: "Feature", properties: { w: r.w, n: r.n }, geometry: { type: "LineString", coordinates: zig } });
     });
@@ -364,6 +395,71 @@
     return (h % 1000) / 1000;
   }
 
+  /* ---------- 河网引导：让行迹尽量贴合真实河谷驿道，而非凭空画弧 ----------
+   * 古人长途行旅多沿大江大河及其支流的谷地、驿道迁徙。项目自带 Natural Earth
+   * 河网（js/water.js），这里对相邻两站之间的贝塞尔弧做「向最近河流轻柔吸附」：
+   * 只把偏离弦不多的中间点朝附近河道牵近一点，端点与整体走向不变，
+   * 因此既更贴合地理，又完全兼容 truncate 等比例截断与逐段命中（采样结构不变）。 */
+  var riverGrid = null, RIVER_CELL = 1.5; /* 1.5° 网格分桶，最近点查询近似 O(1) */
+  function buildRiverGrid() {
+    if (riverGrid) return riverGrid;
+    riverGrid = {};
+    var rivers = (window.TANGSHI_WATER && window.TANGSHI_WATER.rivers) || [];
+    for (var i = 0; i < rivers.length; i++) {
+      var p = rivers[i].p;
+      for (var j = 0; j < p.length; j++) {
+        var gx = Math.floor(p[j][0] / RIVER_CELL), gy = Math.floor(p[j][1] / RIVER_CELL);
+        var key = gx + "," + gy;
+        (riverGrid[key] || (riverGrid[key] = [])).push(p[j]);
+      }
+    }
+    return riverGrid;
+  }
+  /* 查询 (lon,lat) 附近 radius 度内最近河点，返回 {lon,lat,d}；重心取所有河段点 */
+  function nearestRiver(lon, lat, radius) {
+    var grid = buildRiverGrid();
+    var gx = Math.floor(lon / RIVER_CELL), gy = Math.floor(lat / RIVER_CELL);
+    var span = Math.ceil(radius / RIVER_CELL);
+    var best = null, bestD = radius * radius;
+    var kx = Math.cos(lat * Math.PI / 180) || 1; /* 经度按纬度收缩，距离更接近真实 */
+    for (var dx = -span; dx <= span; dx++) {
+      for (var dy = -span; dy <= span; dy++) {
+        var arr = grid[(gx + dx) + "," + (gy + dy)];
+        if (!arr) continue;
+        for (var i = 0; i < arr.length; i++) {
+          var ddx = (arr[i][0] - lon) * kx, ddy = arr[i][1] - lat;
+          var d2 = ddx * ddx + ddy * ddy;
+          if (d2 < bestD) { bestD = d2; best = arr[i]; }
+        }
+      }
+    }
+    return best ? { lon: best[0], lat: best[1], d: Math.sqrt(bestD) } : null;
+  }
+  /* 把弧线中间点朝最近河道牵引：吸附力随距河远近线性衰减，且不超过弦长 12%，
+   * 保证走向基本不变、不过冲打结；起讫站点绝不移动。 */
+  function hugRiver(out, per) {
+    var radius = 1.1; /* 约 100km 内才吸附 */
+    for (var seg = 1; seg * per < out.length; seg++) {
+      var a = out[(seg - 1) * per], b = out[seg * per];
+      var kx = Math.cos(((a[1] + b[1]) / 2) * Math.PI / 180) || 1;
+      var chord = Math.sqrt(Math.pow((b[0] - a[0]) * kx, 2) + Math.pow(b[1] - a[1], 2)) || 1e-6;
+      var cap = chord * 0.12;
+      for (var k = 1; k < per; k++) {
+        var idx = (seg - 1) * per + k, pt = out[idx];
+        var r = nearestRiver(pt[0], pt[1], radius);
+        if (!r) continue;
+        /* 端点附近吸附力渐弱，避免首尾突然折向河道 */
+        var edge = Math.min(k, per - k) / (per / 2);
+        var w = (1 - r.d / radius) * Math.min(1, edge) * 0.85;
+        var shiftLon = (r.lon - pt[0]) * w, shiftLat = (r.lat - pt[1]) * w;
+        var shift = Math.sqrt(Math.pow(shiftLon * kx, 2) + Math.pow(shiftLat, 2));
+        if (shift > cap) { var f = cap / shift; shiftLon *= f; shiftLat *= f; }
+        pt[0] += shiftLon; pt[1] += shiftLat;
+      }
+    }
+    return out;
+  }
+
   function smoothPath(pts, per) {
     var n = pts.length;
     if (n < 2) return pts.slice();
@@ -393,6 +489,8 @@
         out.push([bx / kx, by]);
       }
     }
+    /* 向真实河谷轻柔吸附，让轨迹沿地理走，而非纯数学弧线 */
+    hugRiver(out, per);
     return out;
   }
 
@@ -480,7 +578,7 @@
    * 每条行迹按弧长参数化，光点以统一相位匀速由起点流向终点：起点是行程首站、
    * 终点是末站，因此光点流动方向＝年份递增方向＝行程方向。
    * 光点只落在当前生长进度以内，未画出的路段不会有光点提前跑出去。 */
-  var FLOW_MS = 46000;      /* 单个光点走完全程所需时长，越大越缓（46000：约 46 秒走完一条行迹，慢速流动） */
+  var FLOW_MS = 138000;     /* 单个光点走完全程所需时长，越大越缓（138000：约 138 秒走完一条行迹，极慢流动） */
   var flowPhase = 0, flowLast = 0, flowPaintAt = 0, flowRaf = null;
 
   function distPlane(a, b, kx) {
@@ -796,46 +894,146 @@
    * 唐制分区只留极淡填色，河网、标注、轨迹照常叠加。 */
   function satOn() { return state.base === "sat"; }
 
+  /* 卫星影像自带真实的山川、河流、海洋与地形起伏。矢量绘制的自然要素若继续叠加，
+     会与影像错位、互相打架（截图里蓝色河网压在真实河道上、锯齿山脊盖住真实山体）。
+     因此卫星模式下让"自然层"整体退场，只保留人文层：行政区界、地名、轨迹与点位。 */
+  /* ---------- 古代行政区「道 / 路」分色 ----------
+   * 纸本沿用各皮肤的低饱和色板；卫星影像底色深且杂，另用一套明亮、
+   * 色相彼此拉开的分色并抬高不透明度，让唐十五道 / 宋二十四路成为
+   * 一眼可辨的色块区域；非本朝辖域（吐蕃、南诏、辽、西夏等）保持中性暗色。 */
+  /* 24 色：唐十五道取前 15，北宋二十四路正好用满，彼此不撞色。
+     前 15 色为已校色的成套配色，后 9 色续以同饱和度的其余色相。 */
+  var SAT_DAO_PAL = [
+    "#38b2e0", "#b07ad6", "#57c98a", "#e8a54c", "#5b8ce8",
+    "#d9c75a", "#43c2bd", "#e07a86", "#8fce6b", "#e0a06a",
+    "#7f8ee0", "#6fc0d8", "#d98b5a", "#4bb3a0", "#a8bf63",
+    "#c77ad0", "#4fb8e8", "#d9a0b8", "#7fc9a0", "#e8c06a",
+    "#6a9ad8", "#c48f6b", "#9ad06a", "#d97a6a"
+  ];
+  /* 边界线取同色系的提亮版：每个「道」的面色与边线同调，划分连成整体，
+     不再是一片与内容无关的白色省界网 */
+  var SAT_DAO_LINE_PAL = [
+    "#8fdcff", "#dcb6f2", "#9ae8ba", "#ffd08a", "#a9c2ff",
+    "#f2e49a", "#8ceae4", "#ffb3bc", "#c4ecab", "#ffc9a0",
+    "#b3c0ff", "#a8e4f2", "#ffbd95", "#8ce0d0", "#d6e6a8",
+    "#eeb0f2", "#8edcf5", "#f2c2d6", "#b0ecc6", "#ffe09a",
+    "#a2c6f0", "#f0bd97", "#c6ec9a", "#ffab9c"
+  ];
+
+  function daoFillExpr(pal, outColor, fallback) {
+    var ex = ["match", ["get", "dao"]];
+    adminSet().dao.forEach(function (d, i) {
+      ex.push(d.n);
+      ex.push(d.out ? outColor : pal[i % pal.length]);
+    });
+    ex.push(fallback);
+    return ex;
+  }
+
+  /* 单一入口：切换底图 / 皮肤 / 朝代 / 显示开关后都由此重设分区填色，
+     避免纸本 applySkin 与卫星适配互相覆盖 */
+  function applyAdminPaint() {
+    if (!map || !ready || !map.getLayer("geo-fill")) return;
+    if (satOn()) {
+      if (state.showTang) {
+        map.setPaintProperty("geo-fill", "fill-color",
+          daoFillExpr(SAT_DAO_PAL, "rgba(40,48,56,.62)", "rgba(120,140,160,.4)"));
+        map.setPaintProperty("geo-fill", "fill-opacity", 0.36);
+      } else {
+        map.setPaintProperty("geo-fill", "fill-color", skin.land);
+        map.setPaintProperty("geo-fill", "fill-opacity", 0.08);
+      }
+    } else {
+      map.setPaintProperty("geo-fill", "fill-color",
+        state.showTang ? daoFillExpr(skin.daoPal, skin.daoOut, skin.land) : skin.land);
+      map.setPaintProperty("geo-fill", "fill-opacity",
+        state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16);
+    }
+  }
+
   function applySatVisibility() {
     if (!map || !ready) return;
     var on = satOn();
     var vis = function (id, v) { if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", v ? "visible" : "none"); };
     vis("sat-img", on);
-    vis("terrain", !on);
-    vis("paper-fill", !on);
-    vis("paper-grain", !on);
-    vis("region-fill", !on);
-    vis("range-haze-1", !on);
-    vis("range-haze-2", !on);
-    if (map.getLayer("bg")) map.setPaintProperty("bg", "background-color", on ? "#05090d" : skin.sea);
-    if (map.getLayer("geo-fill")) {
-      map.setPaintProperty("geo-fill", "fill-opacity",
-        on ? (state.showTang ? 0.14 : 0.05) : (state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16));
-    }
+    /* 自然层：卫星下退场（纸本下恢复，河网另按开关控制） */
+    var natural = !on;
+    vis("terrain", natural);
+    vis("paper-fill", natural);
+    vis("paper-grain", natural);
+    vis("sea-ripple", natural);
+    vis("region-fill", natural);
+    vis("range-haze-1", natural);
+    vis("range-haze-2", natural);
+    vis("range-line", natural);
+    /* 水系另外受「河网湖泊」开关约束：切皮肤 / 朝代后重新执行本函数时，
+       已关闭的河网不能被 natural 一股脑恢复 */
+    var water = natural && state.showRivers;
+    vis("river-glow", water);
+    vis("river-casing", water);
+    vis("river-fill", water);
+    vis("river-shine", water);
+    vis("lake-fill", water);
+    vis("lake-line", water);
+    /* 经纬网在影像上只作极淡参照，避免切割画面 */
+    if (map.getLayer("grid-line")) map.setPaintProperty("grid-line", "line-opacity", on ? 0.12 : 1);
+    if (map.getLayer("bg")) map.setPaintProperty("bg", "background-color", on ? "#0a1016" : skin.sea);
+    /* 分区填色：卫星 / 纸本各自取色（见 applyAdminPaint 单一入口） */
+    applyAdminPaint();
 
-    /* 古代行政区划适配卫星影像：影像底色深且杂，纸本深线几乎不可见。
-       界线改暖金实线并加粗，填色压淡，州府点改亮描边，标注转浅色（见 CSS .sat 规则）。 */
+    /* 人文层：卫星上「道 / 路」的边线取该道的提亮同色，与面色合成一块
+       完整可辨的色块区域；非本朝辖域与未匹配处用中性灰白。
+       南海断续线（主权线）保持金色醒目，不参与压淡。 */
     if (on) {
       if (map.getLayer("geo-line")) {
-        map.setPaintProperty("geo-line", "line-color", state.showTang ? "#ffd27a" : "#d9c8a8");
-        map.setPaintProperty("geo-line", "line-opacity", state.showTang ? 0.92 : 0.72);
-        map.setPaintProperty("geo-line", "line-width", state.showTang ? 2.1 : 1.4);
+        map.setPaintProperty("geo-line", "line-color", state.showTang
+          ? daoFillExpr(SAT_DAO_LINE_PAL, "rgba(200,210,220,.5)", "rgba(220,230,240,.55)")
+          : "#cfd9e3");
+        map.setPaintProperty("geo-line", "line-opacity", state.showTang ? 0.9 : 0.42);
+        map.setPaintProperty("geo-line", "line-width", state.showTang ? 1.6 : 1.0);
       }
       if (map.getLayer("prov-line")) {
-        map.setPaintProperty("prov-line", "line-color", "#ffffff");
-        map.setPaintProperty("prov-line", "line-opacity", 0.16);
-        map.setPaintProperty("prov-line", "line-width", 1.1);
+        map.setPaintProperty("prov-line", "line-color", "#dfe8f0");
+        map.setPaintProperty("prov-line", "line-opacity", 0.18);
+        map.setPaintProperty("prov-line", "line-width", 0.8);
       }
       if (map.getLayer("jd-line")) {
         map.setPaintProperty("jd-line", "line-color", "#ffe0a8");
-        map.setPaintProperty("jd-line", "line-opacity", 0.9);
+        map.setPaintProperty("jd-line", "line-opacity", 0.8);
       }
       if (map.getLayer("zhou-dot")) {
         map.setPaintProperty("zhou-dot", "circle-stroke-color", "#fff2cf");
-        map.setPaintProperty("zhou-dot", "circle-stroke-opacity", state.showTang ? 0.95 : 0);
+        map.setPaintProperty("zhou-dot", "circle-stroke-opacity", state.showTang ? 0.7 : 0);
       }
+      /* 行迹在斑驳影像上要够醒目：加深暗描边、提亮线身 */
+      if (map.getLayer("route-casing")) {
+        map.setPaintProperty("route-casing", "line-color", "rgba(3,8,14,.9)");
+        map.setPaintProperty("route-casing", "line-opacity", 0.9);
+      }
+      if (map.getLayer("route-line")) map.setPaintProperty("route-line", "line-opacity", 1);
+    } else {
+      /* 切回纸本时复位行迹 paint */
+      if (map.getLayer("route-casing")) {
+        map.setPaintProperty("route-casing", "line-color", "rgba(4,9,14,.72)");
+        map.setPaintProperty("route-casing", "line-opacity", 0.62);
+      }
+      if (map.getLayer("route-line")) map.setPaintProperty("route-line", "line-opacity", 0.96);
+      /* 从卫星切回纸本：恢复被卫星模式改写过的图层 paint（applySkin 在卫星下沿用 skin 取色，
+         这里的显式复位确保 geo-line/prov-line/jd-line 配色与纸本皮肤完全一致）。 */
+      if (map.getLayer("geo-line")) {
+        map.setPaintProperty("geo-line", "line-color", state.showTang ? (skin.daoLine || skin.landStroke) : skin.landStroke);
+        map.setPaintProperty("geo-line", "line-opacity", state.showTang ? (skin.light ? 0.5 : 0.62) : 0.95);
+        map.setPaintProperty("geo-line", "line-width", state.showTang ? 1.3 : 1);
+      }
+      if (map.getLayer("prov-line")) {
+        map.setPaintProperty("prov-line", "line-color", skin.adminEdge);
+        map.setPaintProperty("prov-line", "line-opacity", state.showTang ? (skin.light ? 0.26 : 0.3) : (skin.light ? 0.42 : 0.5));
+        map.setPaintProperty("prov-line", "line-width", ["interpolate", ["linear"], ["zoom"], 2.5, 0.45, 5, 0.9, 8, 1.6]);
+      }
+      if (map.getLayer("jd-line")) map.setPaintProperty("jd-line", "line-color", skin.adminEdge);
     }
     if (mapShell) mapShell.classList.toggle("sat", on);
+    if (ready) drawLegend();   /* 卫星模式下图例要列出「道 / 路」分色对照 */
   }
 
   function addSources() {
@@ -911,21 +1109,32 @@
         }
       });
     }
-    /* 海面：先铺一层程序化波纹，压在最底下，被陆块盖住后只留海域可见 */
-    map.addLayer({
-      id: "sea-ripple", type: "fill", source: "frame",
-      paint: { "fill-pattern": "sea-ripple", "fill-opacity": 0.12 }
-    }, "geo-fill");
     /* 陆块：省界多边形合并填色，海面即纸面底色，全部为矢量色块 */
     map.addLayer({
       id: "geo-fill", type: "fill", source: "geo",
       paint: { "fill-color": skin.land, "fill-opacity": 0.92 }
     });
+    /* 海面程序化波纹垫在陆块之下，被陆块盖住后只留海域可见 */
+    map.addLayer({
+      id: "sea-ripple", type: "fill", source: "frame",
+      paint: { "fill-pattern": "sea-ripple", "fill-opacity": 0.12 }
+    }, "geo-fill");
     map.addLayer({
       id: "geo-line", type: "line", source: "geo",
       paint: { "line-color": skin.landStroke, "line-width": 1, "line-opacity": 0.95 }
     });
-    /* 地形分区：高原 / 盆地 / 平原 / 沙漠 / 丘陵分层设色，压在陆块之上、省界之下 */
+    /* 山脉主线先入栈：分区填色与雾状山影都以它为锚、插入其下，
+       beforeId 必须指向已存在的图层，否则 MapLibre 会静默丢弃整层 */
+    map.addLayer({
+      id: "range-line", type: "line", source: "ranges",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": skin.range,
+        "line-width": ["get", "w"],
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 2.5, 0.55, 5, 0.85, 8, 0.95]
+      }
+    });
+    /* 地形分区：高原 / 盆地 / 平原 / 沙漠 / 丘陵分层设色，压在省界之上、山脉之下 */
     map.addLayer({
       id: "region-fill", type: "fill", source: "region",
       paint: {
@@ -935,7 +1144,7 @@
         "fill-opacity": 0.42
       }
     }, "range-line");
-    /* 山脉晕染：三层由宽到窄的模糊线，做山体起伏的雾状阴影 */
+    /* 山脉晕染：两层由宽到窄的模糊线，做山体起伏的雾状阴影 */
     map.addLayer({
       id: "range-haze-1", type: "line", source: "ranges",
       layout: { "line-cap": "round", "line-join": "round" },
@@ -956,15 +1165,6 @@
         "line-opacity": 0.18
       }
     }, "range-line");
-    map.addLayer({
-      id: "range-line", type: "line", source: "ranges",
-      layout: { "line-cap": "round", "line-join": "round" },
-      paint: {
-        "line-color": skin.range,
-        "line-width": ["get", "w"],
-        "line-opacity": ["interpolate", ["linear"], ["zoom"], 2.5, 0.55, 5, 0.85, 8, 0.95]
-      }
-    });
     map.addLayer({
       id: "frame-line", type: "line", source: "frame",
       paint: {
@@ -1003,19 +1203,40 @@
       id: "lake-line", type: "line", source: "water-poly",
       paint: { "line-color": skin.water, "line-width": 0.7, "line-opacity": 0.45 }
     });
+    /* 河流三层绘法：柔和水晕（大河）→ 暗岸描边 → 青碧主河道 → 内芯水光（近景）。
+       由宽到窄层层收束，远看是一条淡青水脉，近看有岸、有面、有粼光，避免单线生硬。 */
+    map.addLayer({
+      id: "river-glow", type: "line", source: "water-line",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": skin.hydro || skin.water,
+        "line-width": wW(5.0),
+        "line-blur": 8,
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 2.5, 0.08, 6, 0.2, 9, 0.28]
+      }
+    });
     map.addLayer({
       id: "river-casing", type: "line", source: "water-line",
       layout: { "line-cap": "round", "line-join": "round" },
-      paint: { "line-color": skin.waterEdge, "line-width": wW(3.4), "line-opacity": 0.55 }
+      paint: { "line-color": skin.waterEdge, "line-width": wW(3.2), "line-opacity": 0.5 }
     });
     map.addLayer({
       id: "river-fill", type: "line", source: "water-line",
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["interpolate", ["linear"], ["zoom"],
-          2.5, skin.water, 7, skin.water],
-        "line-width": wW(2.0),
-        "line-opacity": ["interpolate", ["linear"], ["zoom"], 2.5, 0.6, 6, 0.86, 9, 0.94]
+          2.5, skin.water, 7, skin.hydro || skin.water],
+        "line-width": wW(1.9),
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 2.5, 0.62, 6, 0.88, 9, 0.96]
+      }
+    });
+    map.addLayer({
+      id: "river-shine", type: "line", source: "water-line",
+      layout: { "line-cap": "round", "line-join": "round" },
+      paint: {
+        "line-color": skin.hydro || "#cdeeff",
+        "line-width": wW(0.5),
+        "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0, 7, 0.22, 10, 0.4]
       }
     });
     /* 纸纹：程序化颗粒罩全图，压住矢量色块的"塑料感" */
@@ -1171,20 +1392,8 @@
     var set = function (id, k, v) { if (map.getLayer(id)) map.setPaintProperty(id, k, v); };
     set("bg", "background-color", skin.sea);
     set("paper-fill", "fill-color", skin.paper);
-    /* 古代分区：陆块按当前朝代的道/路填色；现代：整体一色 */
-    var daoKeys = [], daoVals = [];
-    adminSet().dao.forEach(function (d, i) {
-      daoKeys.push(d.n);
-      daoVals.push(d.out ? skin.daoOut : skin.daoPal[i % skin.daoPal.length]);
-    });
-    function daoFill() {
-      var expr = ["match", ["get", "dao"]];
-      for (var i = 0; i < daoKeys.length; i++) { expr.push(daoKeys[i]); expr.push(daoVals[i]); }
-      expr.push(skin.land);
-      return expr;
-    }
-    set("geo-fill", "fill-color", state.showTang ? daoFill() : skin.land);
-    set("geo-fill", "fill-opacity", state.showTang ? (skin.light ? 0.44 : 0.6) : 0.16);
+    /* 古代分区：陆块按当前朝代的道/路填色；纸本 / 卫星各自取色，统一走单一入口 */
+    applyAdminPaint();
     set("geo-line", "line-color", state.showTang ? (skin.daoLine || skin.landStroke) : skin.landStroke);
     set("geo-line", "line-opacity", state.showTang ? (skin.light ? 0.5 : 0.62) : 0.95);
     set("geo-line", "line-width", state.showTang ? 1.3 : 1);
@@ -1195,8 +1404,8 @@
     set("range-haze-1", "line-color", skin.light ? "rgba(150,120,70,.9)" : "rgba(120,160,190,.75)");
     set("range-haze-2", "line-color", skin.light ? "rgba(150,120,70,.9)" : "rgba(120,160,190,.75)");
     set("sea-ripple", "fill-opacity", skin.light ? 0.14 : 0.10);
-    set("paper-grain", "fill-opacity", skin.light ? 0.55 : 0.4)
-    reliefTint(skin);;
+    set("paper-grain", "fill-opacity", skin.light ? 0.55 : 0.4);
+    reliefTint(skin);
     set("zhou-dot", "circle-stroke-color", skin.adminEdge);
     set("zhou-dot", "circle-stroke-opacity", state.showTang ? 0.75 : 0);
     ensureAdminLayer();
@@ -1214,17 +1423,20 @@
     }
     set("range-line", "line-color", skin.range);
     set("frame-line", "line-color", skin.frame);
-    applySatVisibility();
     set("grid-line", "line-color", skin.grid);
-    set("river-fill", "line-color", skin.water);
+    set("river-glow", "line-color", skin.hydro || skin.water);
+    set("river-fill", "line-color", ["interpolate", ["linear"], ["zoom"],
+      2.5, skin.water, 7, skin.hydro || skin.water]);
+    set("river-shine", "line-color", skin.hydro || "#cdeeff");
     set("river-casing", "line-color", skin.waterEdge);
     set("lake-fill", "fill-color", skin.lake);
     set("lake-line", "line-color", skin.water);
     /* 浅色纸上水要更实一点才能看清，深色底则压低亮度避免抢眼 */
     set("river-fill", "line-opacity", skin.light
       ? ["interpolate", ["linear"], ["zoom"], 2.5, 0.76, 6, 0.93]
-      : ["interpolate", ["linear"], ["zoom"], 2.5, 0.6, 6, 0.86, 9, 0.94]);
+      : ["interpolate", ["linear"], ["zoom"], 2.5, 0.62, 6, 0.88, 9, 0.96]);
     set("lake-fill", "fill-opacity", skin.light ? 0.9 : 0.82);
+    applySatVisibility();
     if (map.getLayer("dot")) {
       map.setPaintProperty("dot", "circle-stroke-color", skin.light ? "#3a2c20" : "#06101a");
     }
@@ -1250,8 +1462,8 @@
     });
     if (map.getLayer("grid-line")) map.setLayoutProperty("grid-line", "visibility", state.showGrid ? "visible" : "none");
     if (map.getLayer("zhou-dot")) map.setLayoutProperty("zhou-dot", "visibility", state.showTang ? "visible" : "none");
-    ["lake-fill", "lake-line", "river-casing", "river-fill"].forEach(function (id) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", state.showRivers ? "visible" : "none");
+    ["lake-fill", "lake-line", "river-glow", "river-casing", "river-fill", "river-shine"].forEach(function (id) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", (state.showRivers && !satOn()) ? "visible" : "none");
     });
     syncAdminDyn();
     updateStat();
@@ -1287,13 +1499,90 @@
     });
     var total = 0;
     DATA.poets.forEach(function (p) { total += p.stops.length; });
-    $("statLine").textContent = "已选 " + visiblePoets().length + " 位诗人 · 显示 " + shown + " / " + total + " 个点位";
-    $("globalMeta").textContent = "年份 " + Math.round(state.from) + " — " + Math.round(state.to) + " · 诗人 " + DATA.poets.length + " 位";
+    $("statLine").textContent = "已选 " + visiblePoets().length + " 位文学家 · 显示 " + shown + " / " + total + " 个点位";
+    $("globalMeta").textContent = "年份 " + fmtYear(state.from) + " — " + fmtYear(state.to) + " · 文学家 " + DATA.poets.length + " 位";
   }
 
-  /* ---------- 地名标注（DOM Marker，增量更新 + 按缩放分级显隐） ---------- */
+  /* ---------- 地名标注（DOM Marker，增量更新 + 按缩放分级显隐 + 防重叠） ---------- */
+  /* 已放置标注的位置缓存，用于碰撞检测 */
+  var placedBoxes = [];
+  
+  /* 检测两个矩形是否重叠 */
+  function boxesOverlap(a, b) {
+    return !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
+  }
+  
+  /* 各类标注的实际排版尺寸。碰撞盒必须按 CSS 的真实值估算：
+     卫星下道名放大到 19px + 7px 字距 + 内边距，若仍按 11px 估算，
+     大标注会被严重低估，压住周围一堆小地名（这正是此前重叠的主因）。 */
+  function labelMetrics(cls) {
+    var sat = satOn(), c = String(cls || ""), m;
+    if (c.indexOf("lbl-dao-out") >= 0)        m = { charW: 17,   lineH: 18, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-dao") >= 0)       m = sat ? { charW: 26, lineH: 23, padX: 20, padY: 6 }
+                                                      : { charW: 20, lineH: 20, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-admin-dim") >= 0) m = { charW: 13,   lineH: 16, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-admin") >= 0)     m = { charW: 15.5, lineH: 18, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-zhou") >= 0)      m = { charW: 10.6, lineH: 14, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-sea") >= 0)       m = { charW: 17,   lineH: 18, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-water") >= 0)     m = { charW: 12,   lineH: 15, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-range") >= 0)     m = { charW: 14.5, lineH: 16, padX: 0,  padY: 0 };
+    else if (c.indexOf("lbl-peak") >= 0)      m = { charW: 11,   lineH: 14, padX: 0,  padY: 0 };
+    else                                       m = { charW: 11.4, lineH: 15, padX: 0,  padY: 0 };
+    /* 卫星下带墨底衬的标注（1px 内边距 + 1px 边框）计入碰撞盒；
+       现代省名已去掉底色与内边距，按纯文字尺寸估算 */
+    if (sat && !m.padX && c.indexOf("lbl-admin") < 0) { m.padX = 12; m.padY += 4; }
+    return m;
+  }
+
+  /* 自动错开：在锚点周围按「由近到远」找不与已放标注重叠的位置。
+     anchor 参与反算，使 DOM 元素的实际占据严格等于碰撞盒，避免半行高的系统偏差。 */
+  function findNonOverlappingPosition(lon, lat, text, cls, anchor) {
+    if (!map) return { lon: lon, lat: lat, ok: true };
+    var m = labelMetrics(cls);
+    var w = String(text || "").length * m.charW + m.padX + 4;
+    var h = m.lineH + m.padY;
+    var center = map.project(new maplibregl.LngLat(lon, lat));
+    var g = 3;
+    /* box 左上角相对锚点的偏移：中心 → 四正 → 四角 → 更远一圈 */
+    var offs = [
+      [-w/2, -h/2],
+      [-w/2, -h-g], [-w/2, g], [-w-g, -h/2], [g, -h/2],
+      [g, -h-g], [g, g], [-w-g, -h-g], [-w-g, g],
+      [-w/2, -2*h-2*g], [-w/2, 2*h+2*g], [-2*w-2*g, -h/2], [2*w+2*g, -h/2],
+      [g, -2*h-2*g], [g, 2*h+2*g], [-w-g, -2*h-2*g], [-w-g, 2*h+2*g],
+      [-2*w-2*g, -h-g], [2*w+2*g, -h-g], [-2*w-2*g, g], [2*w+2*g, g],
+      [-w/2, -3*h-3*g], [-w/2, 3*h+3*g], [-3*w-3*g, -h/2], [3*w+3*g, -h/2],
+      [g, -3*h-3*g], [g, 3*h+3*g], [-w-g, -3*h-3*g], [-w-g, 3*h+3*g]
+    ];
+    function boxAt(dx, dy) { return { x: center.x + dx, y: center.y + dy, w: w, h: h }; }
+    function overlapCost(box) {
+      var sum = 0;
+      for (var j = 0; j < placedBoxes.length; j++) {
+        var b = placedBoxes[j];
+        var ox = Math.min(box.x + box.w, b.x + b.w) - Math.max(box.x, b.x);
+        var oy = Math.min(box.y + box.h, b.y + b.h) - Math.max(box.y, b.y);
+        if (ox > 0 && oy > 0) sum += ox * oy;
+      }
+      return sum;
+    }
+    var best = null, bestCost = Infinity;
+    for (var i = 0; i < offs.length; i++) {
+      var box = boxAt(offs[i][0], offs[i][1]);
+      var cost = overlapCost(box);
+      if (cost === 0) { best = box; bestCost = 0; break; }
+      if (cost < bestCost) { bestCost = cost; best = box; }
+    }
+    if (!best) best = boxAt(-w/2, -h/2);
+    var px = best.x + w/2;
+    var py = (anchor === "top") ? best.y : best.y + h/2;
+    var ll = map.unproject({ x: px, y: py });
+    /* 碰撞盒交由调用方提交：密集处次要标注可直接退场，不留幽灵占位 */
+    return { lon: ll.lng, lat: ll.lat, ok: bestCost === 0, box: best };
+  }
+
   function markerSpecs() {
     var out = [], seen = {};
+    placedBoxes = []; /* 重置碰撞检测缓存 */
     if (!map) return out;
     var z = map.getZoom();
     if (z < 3.0 || !state.showLabels) return out;
@@ -1305,7 +1594,9 @@
         var st = stops[j];
         if (!stopVisible(st) || seen[st.place]) continue;
         seen[st.place] = 1;
-        out.push({ place: st.place, lon: st.lon, lat: st.lat });
+        var pos = findNonOverlappingPosition(st.lon, st.lat, st.place, 'map-label', 'top');
+        placedBoxes.push(pos.box);
+        out.push({ place: st.place, lon: pos.lon, lat: pos.lat });
       }
     }
     return out;
@@ -1414,6 +1705,13 @@
       var k = coreName(sp.text || sp.place);
       if (!k || shown[k]) return;
       shown[k] = 1;
+      var pos = findNonOverlappingPosition(sp.lon, sp.lat, sp.text || sp.place, sp.cls, sp.anchor || "top");
+      /* 密集处让低优先级标注（现代省名 / 州府 / 山川 / 水系 / 名山 / 非本朝辖域）
+         自动退场，把版面留给行迹地点与道 / 路名，避免挤在一起 */
+      if (!pos.ok && /(lbl-admin-dim|lbl-zhou|lbl-range|lbl-water|lbl-peak|lbl-sea|lbl-dao-out)/.test(String(sp.cls || ""))) return;
+      placedBoxes.push(pos.box);
+      sp.lon = pos.lon;
+      sp.lat = pos.lat;
       out.push(sp);
     }
     if (z >= 2.2 && state.showTang) {
@@ -1470,22 +1768,29 @@
         });
       }
     }
+    /* 卫星影像已真实呈现山脉水系，这些矢量文字标注只作点睛：卫星下只留大尺度、
+       最有代表性的几条，避免与影像纹理叠加成一片噪音。 */
     if (z >= 2.9) {
-      RANGES.forEach(function (r) {
+      RANGES.forEach(function (r, ri) {
+        if (satOn() && ri % 2) return;
         var mid = r.pts[Math.floor(r.pts.length / 2)];
         push({ place: "@m:" + r.n, lon: mid[0], lat: mid[1], text: r.n, cls: "lbl-range", anchor: "center" });
       });
     }
     if (z >= 3.1 && state.showRivers) {
+      var majorRiver = { "黄河": 1, "长江": 1, "珠江": 1, "黑龙江": 1, "雅鲁藏布": 1, "大运河": 1, "钱塘江": 1 };
       RIVER_LABELS.forEach(function (r) {
+        if (satOn() && !majorRiver[r.n]) return;
         push({ place: "@w:" + r.n, lon: r.lon, lat: r.lat, text: r.n, cls: "lbl-water", anchor: "center" });
       });
       LAKE_LABELS.forEach(function (l) {
+        if (satOn()) return; /* 卫星影像上湖泊轮廓清晰，无需再标名 */
         push({ place: "@l:" + l.n, lon: l.lon, lat: l.lat, text: l.n, cls: "lbl-water", anchor: "center" });
       });
     }
     if (z >= 3.6) {
-      PEAK_LABELS.forEach(function (k) {
+      PEAK_LABELS.forEach(function (k, ki) {
+        if (satOn() && ki % 2) return;
         push({ place: "@k:" + k.n, lon: k.lon, lat: k.lat, text: "▲ " + k.n, cls: "lbl-peak", anchor: "center" });
       });
     }
@@ -1560,7 +1865,6 @@
     Object.keys(markerByKey).forEach(function (k) {
       if (!keep[k]) { markerByKey[k].remove(); delete markerByKey[k]; }
     });
-    markers = [];
   }
 
   /* 按缩放层级裁剪高开销图层：小比例尺下省掉光晕等，缩放更跟手 */
@@ -1593,7 +1897,7 @@
     }
     /* 河网分级：远景只留大河大湖，近景放出支流与小湖，避免顶点爆炸 */
     var kLimit = z < 3.2 ? 2 : z < 4.2 ? 3 : z < 5.5 ? 5 : z < 7 ? 7 : 9;
-    ["river-fill", "river-casing", "lake-fill", "lake-line"].forEach(function (id) {
+    ["river-glow", "river-fill", "river-casing", "river-shine", "lake-fill", "lake-line"].forEach(function (id) {
       if (map.getLayer(id)) map.setFilter(id, ["<=", ["get", "k"], kLimit]);
     });
   }
@@ -1605,12 +1909,12 @@
     if (!map || !ready || moveLite === on) return;
     moveLite = on;
     ["range-haze-1", "range-haze-2"].forEach(function (id) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "none" : "visible");
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", (on || satOn()) ? "none" : "visible");
     });
     /* 水系描边顶点最多，拖动中省掉，水体面色仍在，观感几乎不破 */
-    ["river-casing", "lake-line"].forEach(function (id) {
+    ["river-glow", "river-casing", "lake-line"].forEach(function (id) {
       if (map.getLayer(id)) {
-        map.setLayoutProperty(id, "visibility", on ? "none" : (state.showRivers ? "visible" : "none"));
+        map.setLayoutProperty(id, "visibility", (on || satOn() || !state.showRivers) ? "none" : "visible");
       }
     });
     if (on) {
@@ -1620,11 +1924,6 @@
     } else {
       tuneZoom();
     }
-  }
-
-  function scheduleMarkers() {
-    if (markerRaf) return;
-    markerRaf = requestAnimationFrame(function () { markerRaf = null; syncMarkers(); });
   }
 
   /* ---------- 悬停与点击 ---------- */
@@ -1637,7 +1936,7 @@
       var pr = f.properties;
       var r = mapShell.getBoundingClientRect();
       tooltipEl.innerHTML =
-        '<div style="color:#c9a24a;font-size:12px">' + pr.year + " 年 · " + esc(pr.poet) + "</div>" +
+        '<div style="color:#c9a24a;font-size:12px">' + fmtYear(pr.year) + " 年 · " + esc(pr.poet) + "</div>" +
         "<div>" + esc(pr.place) + (pr.modern ? "（" + esc(pr.modern) + "）" : "") + "</div>" +
         (pr.event ? '<div style="color:#8aa0b4;margin-top:2px">' + esc(pr.event) + "</div>" : "") +
         (pr.hp ? '<div style="color:#e8c66a;margin-top:3px;font-size:11px">此地存诗 ' + pr.np + " 篇</div>" : "") +
@@ -1707,7 +2006,9 @@
 
   /* ---------- 诗人弹窗 ---------- */
   function lifeText(life) {
-    if (life && Object.prototype.toString.call(life) === "[object Array]") return life[0] + " — " + life[1];
+    if (life && Object.prototype.toString.call(life) === "[object Array]") {
+      return fmtYear(life[0]) + " — " + fmtYear(life[1]);
+    }
     return life ? String(life) : "";
   }
 
@@ -1766,9 +2067,11 @@
     var rows = titles.map(function (t) {
       var nm = titleOf(t).replace(/[《》]/g, "").trim();
       if (!nm || nm === "undefined") return "";
+      var tr = TRANS[nm] || "";
       return '<div class="miss-row"><b>《' + esc(nm) + "》</b>" +
         '<em>' + workKind(nm) + "</em>" +
-        '<span class="note">本库暂未收录全文，仅见篇名</span></div>';
+        (tr ? '<div class="miss-tr"><i>大 意</i>' + esc(tr) + "</div>"
+            : '<span class="note">本库暂未收录全文，仅见篇名</span>') + "</div>";
     }).join("");
     if (!rows) return "";
     return '<div class="miss"><div class="miss-hd">' + esc(poetName || "") +
@@ -1797,21 +2100,21 @@
     var html = "<h3>" + esc(p.name) + " · " + esc(a.place) + " → " + esc(b.place) + "</h3>" +
       '<div class="sub">' + esc(p.dynasty) + " · " + esc(lifeText(p.life)) + " · 第 " + k + " 程</div>" +
       '<div class="kv"><b>行 程</b><span>' + esc(a.place) + " → " + esc(b.place) + "</span></div>" +
-      '<div class="kv"><b>时 间</b><span>' + a.year + (b.year !== a.year ? " — " + b.year : "") + " 年</span></div>";
+      '<div class="kv"><b>时 间</b><span>' + fmtYear(a.year) + (b.year !== a.year ? " — " + fmtYear(b.year) : "") + " 年</span></div>";
     if (aa !== null) {
       html += '<div class="kv"><b>年 龄</b><span>启程 ' + aa + " 岁" +
         (ab !== null && ab !== aa ? "，抵达 " + ab + " 岁" : "") + "</span></div>";
     }
     [[a, "启 程"], [b, "抵 达"]].forEach(function (pair) {
       var s = pair[0];
-      html += '<div class="kv"><b>' + pair[1] + "</b><span>" + s.year + " 年 · " + esc(s.place) +
+      html += '<div class="kv"><b>' + pair[1] + "</b><span>" + fmtYear(s.year) + " 年 · " + esc(s.place) +
         "（今 " + esc(s.modern || s.place) + "）<br>" + esc(s.event || "—") + "<br>" +
         '<button class="place-link" data-place="' + esc(s.place) + '">看「' + esc(s.place) + "」全部诗词</button></span></div>";
     });
     [a, b].forEach(function (s) {
       var sp = poemsSplit(p, s.works);
-      sp.poems.forEach(function (w) { html += poemHTML(w, s.year + " 年 · " + s.place, 0); });
-      html += missHTML(sp.miss, s.year + " 年 · " + s.place, 0);
+      sp.poems.forEach(function (w) { html += poemHTML(w, fmtYear(s.year) + " 年 · " + s.place, 0); });
+      html += missHTML(sp.miss, fmtYear(s.year) + " 年 · " + s.place, 0);
     });
     $("modalBody").innerHTML = html;
     $("modal").hidden = false;
@@ -1822,7 +2125,7 @@
     if (!p) return;
     var html = "<h3>" + esc(p.name) + " · " + esc(s.place) + "</h3>" +
       '<div class="sub">' + esc(p.dynasty) + " · " + esc(lifeText(p.life)) + " · 行迹第 " + (s._i + 1) + " 站</div>" +
-      '<div class="kv"><b>年份</b><span>' + s.year + " 年</span></div>" +
+      '<div class="kv"><b>年份</b><span>' + fmtYear(s.year) + " 年</span></div>" +
       '<div class="kv"><b>今地</b><span>' + esc(s.modern || s.place) + "</span></div>" +
       '<div class="kv"><b>事略</b><span>' + esc(s.event || "—") + "</span></div>" +
       '<div class="kv"><b>此地</b><span><button class="place-link" data-place="' + esc(s.place) + '">看「' +
@@ -1857,7 +2160,7 @@
     var years = rows.map(function (r) { return r.stop.year; });
     var html = "<h3>" + esc(place) + " · 此地诗词</h3>" +
       '<div class="sub">' + esc(rows[0].stop.modern || place) + " · " + rows.length + " 次行迹 · " +
-      Math.min.apply(null, years) + "—" + Math.max.apply(null, years) + " 年</div>";
+      fmtYear(Math.min.apply(null, years)) + "—" + fmtYear(Math.max.apply(null, years)) + " 年</div>";
     var shown = 0, LIMIT = 18;
     rows.forEach(function (r) {
       if (shown >= LIMIT) return;
@@ -1865,15 +2168,15 @@
       sp.poems.forEach(function (w) {
         if (shown >= LIMIT) return;
         shown += 1;
-        html += poemHTML(w, r.poet.name, r.stop.year);
+        html += poemHTML(w, r.poet.name, fmtYear(r.stop.year));
       });
       if (sp.miss.length) {
-        html += missHTML(sp.miss, r.poet.name, r.stop.year);
+        html += missHTML(sp.miss, r.poet.name, fmtYear(r.stop.year));
         shown += 1;
       }
       if (!sp.poems.length && !sp.miss.length) {
         shown += 1;
-        html += '<div class="kv"><b>' + esc(r.poet.name) + " · " + r.stop.year + " 年</b><span>" +
+        html += '<div class="kv"><b>' + esc(r.poet.name) + " · " + fmtYear(r.stop.year) + " 年</b><span>" +
           esc(r.stop.event || "—") + "</span></div>";
       }
     });
@@ -1892,33 +2195,48 @@
     if (!box) return;
     var kw = (poetFilter || "").trim().toLowerCase();
     box.innerHTML = "";
-    var order = [["唐", "唐"], ["宋", "宋"], ["其他", "其他"]];
-    var buckets = { "唐": [], "宋": [], "其他": [] };
+    /* 按朝代分桶：先按预设顺序，未列出的朝代并入「其他」 */
+    var buckets = {}, order = DYN_ORDER.slice();
+    order.forEach(function (g) { buckets[g] = []; });
+    buckets["其他"] = [];
     DATA.poets.forEach(function (p) {
-      var g = (p.dynasty === "唐" || p.dynasty === "宋") ? p.dynasty : "其他";
+      var g = buckets[p.dynasty] ? p.dynasty : "其他";
       if (kw) {
-        var hay = p.name + " " + (p.intro || "") + " " + (p.stops || []).map(function (s) {
+        var hay = p.name + " " + (p.dynasty || "") + " " + kindMeta(p).t + " " + (p.intro || "") + " " + (p.stops || []).map(function (s) {
           return (s.place || "") + " " + (s.modern || "") + " " + (s.event || "");
         }).join(" ");
         if (hay.toLowerCase().indexOf(kw) < 0) return;
       }
       buckets[g].push(p);
     });
+    order.push("其他");
     var shown = 0;
     order.forEach(function (g) {
-      var arr = buckets[g[0]];
+      var arr = buckets[g];
       if (!arr.length) return;
+      /* 组内先按体裁、再按生年排序，同朝代里诗/词/曲各自成组 */
+      arr.sort(function (a, b) {
+        var ka = kindMeta(a).t, kb = kindMeta(b).t;
+        if (ka !== kb) return ka < kb ? -1 : 1;
+        var ya = Array.isArray(a.life) ? a.life[0] : 9999;
+        var yb = Array.isArray(b.life) ? b.life[0] : 9999;
+        return ya - yb;
+      });
       var hd = document.createElement("div");
       hd.className = "group-h";
-      hd.textContent = g[1] + " · " + arr.length + " 位";
+      var era = DYN_ERA[g] || "历代";
+      hd.innerHTML = '<span class="gh-dyn">' + esc(g) + '</span><span class="gh-era">' + esc(era) +
+        '</span><span class="gh-count">' + arr.length + " 位</span>";
       box.appendChild(hd);
       arr.forEach(function (p) {
         shown++;
+        var km = kindMeta(p);
         var row = document.createElement("div");
         row.className = "poet-item" + (state.sel[p.id] ? " on" : "");
         row.setAttribute("data-id", p.id);
         row.innerHTML = '<span class="dot" style="background:' + p.color + ';color:' + p.color + '"></span>' +
           '<span class="nm">' + esc(p.name) + '</span>' +
+          '<span class="kind-tag" style="--kt:' + km.c + '">' + esc(km.t) + '</span>' +
           '<span class="plife">' + esc(lifeText(p.life)) + "</span>" +
           '<button class="loc" type="button" title="定位足迹" aria-label="定位足迹">◎</button>';
         row.addEventListener("click", function () {
@@ -1929,7 +2247,7 @@
         var locBtn = row.querySelector(".loc");
         if (locBtn) locBtn.addEventListener("click", function (ev) {
           ev.stopPropagation();
-          if (!state.sel[p.id]) { state.sel[p.id] = true; refresh(); }
+          if (!state.sel[p.id]) { state.sel[p.id] = true; row.className = "poet-item on"; refresh(); }
           fitPoet(p);
         });
         box.appendChild(row);
@@ -1978,7 +2296,7 @@
     /* 卫星影像与纸本底图并列，作为同一个下拉里的一个选项，不再叠加开关 */
     var satOpt = document.createElement("option");
     satOpt.value = "sat";
-    satOpt.textContent = "卫星影像（在线 · Esri World Imagery）";
+    satOpt.textContent = "卫星影像（在线 · Esri）";
     if (state.base === "sat") satOpt.selected = true;
     sel.appendChild(satOpt);
   }
@@ -2095,6 +2413,7 @@
   /* ---------- 图例 / 读数 / 时间轴 ---------- */
   function drawLegend() {
     var box = $("legend");
+    if (!box) return;
     var fixed = [
       { c: "var(--c-admin,#e8c479)", t: "行政区名" },
       { c: "var(--c-hydro,#7fc9ec)", t: "江河湖海" },
@@ -2104,16 +2423,27 @@
     ].map(function (f) {
       return '<span class="lg"><i style="background:' + f.c + ';color:' + f.c + '"></i>' + f.t + "</span>";
     }).join("");
+    /* 卫星底图 + 古代行政区开启：列出当前朝代各「道 / 路」的分色对照，
+       让影像上的色块有名可查，是读懂古代划分的索引 */
+    var daoLegend = "";
+    if (satOn() && state.showTang) {
+      var cells = adminSet().dao.map(function (d, i) {
+        if (d.out) return "";
+        return '<span><i style="background:' + SAT_DAO_PAL[i % SAT_DAO_PAL.length] + '"></i>' + esc(d.n) + "</span>";
+      }).join("");
+      daoLegend = '<div class="lg-dao"><div class="lg-dao-hd">' + esc(adminLabel()) + ' · 分色对照</div>' +
+        '<div class="lg-dao-grid">' + cells + "</div></div>";
+    }
     var ps = visiblePoets().slice(0, 10);
-    if (!ps.length) { box.innerHTML = fixed + '<span class="none">未选诗人</span>'; return; }
-    box.innerHTML = fixed + ps.map(function (p) {
+    if (!ps.length) { box.innerHTML = fixed + daoLegend + '<span class="none">未选诗人</span>'; return; }
+    box.innerHTML = fixed + daoLegend + ps.map(function (p) {
       return '<span class="lg"><i style="background:' + p.color + ';color:' + p.color + '"></i>' + esc(p.name) + "</span>";
     }).join("");
   }
 
   function drawReadout() {
-    $("yearFrom").textContent = Math.round(state.from);
-    $("yearTo").textContent = Math.round(state.to);
+    $("yearFrom").textContent = fmtYear(state.from);
+    $("yearTo").textContent = fmtYear(state.to);
     var span = DATA.range[1] - DATA.range[0] || 1;
     var pct = Math.max(0, Math.min(100, ((state.to - DATA.range[0]) / span) * 100));
     $("progressBar").style.width = pct + "%";
@@ -2179,7 +2509,13 @@
     o.push('<svg viewBox="0 0 ' + W + " " + H + '" width="100%" height="100%" style="display:block" font-family="PingFang SC,Microsoft YaHei,system-ui,sans-serif">');
 
     /* 朝代分段底纹 */
-    [{ n: "唐", s: 618, e: 907 }, { n: "五代", s: 907, e: 960 }, { n: "宋", s: 960, e: 1279 }].forEach(function (era) {
+    [
+      { n: "西周·春秋", s: -1046, e: -476 }, { n: "战国", s: -475, e: -221 },
+      { n: "秦汉", s: -221, e: 220 }, { n: "魏晋南北朝", s: 220, e: 589 },
+      { n: "隋唐", s: 581, e: 907 }, { n: "五代", s: 907, e: 960 },
+      { n: "宋", s: 960, e: 1279 }, { n: "元", s: 1271, e: 1368 },
+      { n: "明", s: 1368, e: 1644 }, { n: "清", s: 1644, e: 1800 }
+    ].forEach(function (era) {
       var s0 = Math.max(a, era.s), e0 = Math.min(b, era.e);
       if (e0 <= s0) return;
       var x0 = tlX(s0, W), x1 = tlX(e0, W);
@@ -2230,7 +2566,7 @@
     for (var yr = Math.ceil(a / stepY) * stepY; yr <= b; yr += stepY) {
       var xx = tlX(yr, W);
       o.push('<line x1="' + xx.toFixed(1) + '" y1="' + axisY + '" x2="' + xx.toFixed(1) + '" y2="' + (axisY + 5) + '" stroke="#54708c" stroke-width="1"/>');
-      o.push('<text x="' + xx.toFixed(1) + '" y="' + (axisY + 20) + '" fill="#aec2d4" font-size="12" text-anchor="middle">' + yr + "</text>");
+      o.push('<text x="' + xx.toFixed(1) + '" y="' + (axisY + 20) + '" fill="#aec2d4" font-size="12" text-anchor="middle">' + fmtYear(yr) + "</text>");
     }
 
     /* 播放游标 */
@@ -2259,9 +2595,10 @@
   /* 分布柱以十年为一格，与 yearBins() 保持一致 */
   var TL_STEP = 10;
 
-  /* 某个地点落在哪一个十年：供悬停读数与点击跳转共用 */
+  /* 某个地点落在哪一个十年：分桶以数据起点为原点，与 drawTimeline 的柱体一致 */
   function tlBinInfo(year) {
-    var d0 = Math.floor(year / TL_STEP) * TL_STEP, d1 = d0 + TL_STEP;
+    var a0 = DATA.range[0];
+    var d0 = a0 + Math.floor((year - a0) / TL_STEP) * TL_STEP, d1 = d0 + TL_STEP;
     var points = 0, poets = 0;
     DATA.poets.forEach(function (p) {
       var hit = 0;
@@ -2286,7 +2623,7 @@
     line.setAttribute("x1", x); line.setAttribute("x2", x); line.setAttribute("y2", axisY);
     box.setAttribute("x", x - 28); box.setAttribute("y", 1);
     var info = tlBinInfo(yr);
-    var label = yr + " 年 · " + info.points + " 点位 / " + info.poets + " 位";
+    var label = fmtYear(yr) + " 年 · " + info.points + " 点位 / " + info.poets + " 位";
     var wBox = label.length * 7.2 + 16;
     var bx = Math.max(1, Math.min(r.width - wBox - 1, x - wBox / 2));
     box.setAttribute("width", wBox.toFixed(1));
@@ -2351,32 +2688,25 @@
   }
 
   /* ---------- 播放 ---------- */
-  function animateGrow(from, to, dur, done) {
-    var t0 = performance.now();
-    if (growRaf) cancelAnimationFrame(growRaf);
-    function step(now) {
-      var k = Math.min(1, (now - t0) / dur);
-      var e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
-      state.grow = from + (to - from) * e;
-      if (map && ready) {
-        routeCache.t = -1;
-        if (map.getSource("route")) map.getSource("route").setData(routeFC(state.grow));
-        if (map.getSource("tip")) map.getSource("tip").setData(tipFC(state.grow));
-        if (map.getSource("dot")) map.getSource("dot").setData(dotFC(state.grow));
-      }
-      if (k < 1) growRaf = requestAnimationFrame(step);
-      else if (done) done();
-    }
-    growRaf = requestAnimationFrame(step);
-  }
-
   var playRaf = null;
   var PLAY_MS = 30000;
+  /* 播放中行迹缓存按「可见站点数」失效：年份推进只会让站点逐批进入区间，
+     计数一变即重建轨迹；其余帧只更新点位与读数，避免每帧重算全部曲线 */
+  var playVisCount = -1;
+
+  function countVisibleStops() {
+    var n = 0;
+    visiblePoets().forEach(function (p) {
+      p.stops.forEach(function (s) { if (stopVisible(s)) n += 1; });
+    });
+    return n;
+  }
 
   function togglePlay() {
     if (state.playing) { stopPlay(); return; }
     state.playing = true;
     state._t = performance.now();
+    playVisCount = -1;
     $("btnPlay").textContent = "\u23f8 \u6682\u505c";
     state.from = DATA.range[0];
     state.to = DATA.range[0];
@@ -2396,7 +2726,14 @@
     state.to = Math.min(DATA.range[1], state.to + perMs * dt);
     $("rangeTo").value = Math.round(state.to);
     if (map && ready) {
-      if (map.getSource("route")) map.getSource("route").setData(routeFC(1));
+      var visN = countVisibleStops();
+      if (visN !== playVisCount) {
+        playVisCount = visN;
+        routeCache.t = -1;
+        if (map.getSource("route")) map.getSource("route").setData(routeFC(1));
+        if (map.getSource("route-seg")) map.getSource("route-seg").setData(segFC(1));
+        if (map.getSource("tip")) map.getSource("tip").setData(tipFC(1));
+      }
       if (map.getSource("dot")) map.getSource("dot").setData(dotFC());
     }
     updateStat(); drawReadout(); drawTimeline();
@@ -2418,18 +2755,18 @@
     state.from = DATA.range[0];
     state.to = DATA.range[1];
     state.onlyRange = true;
-    state.showRoute = false;
+    state.showRoute = true;
     state.showLabels = true;
     state.showGrid = true;
     state.showRivers = true;
     state.base = "ink";
     state.skin = "ink";
     state.adminDyn = "唐";
-    DATA.poets.forEach(function (p) { state.sel[p.id] = true; });
+    DATA.poets.forEach(function (p) { state.sel[p.id] = false; });
     $("rangeFrom").value = state.from;
     $("rangeTo").value = state.to;
     $("onlySelectedRange").checked = true;
-    $("showRoute").checked = false;
+    $("showRoute").checked = true;
     $("showLabels").checked = true;
     $("showGrid").checked = true;
     $("showRivers").checked = true;
@@ -2443,8 +2780,9 @@
   /* ---------- 初始化 ---------- */
   function init() {
     timeline = $("timeline");
+    /* 诗人默认一个不选：打开地图先看底图与山河，再自行勾选诗人 */
     DATA.poets.forEach(function (p) {
-      state.sel[p.id] = true;
+      state.sel[p.id] = false;
       byId[p.id] = p;
       p.stops.forEach(function (s, i) { s._i = i; s._poet = p; });
     });
