@@ -657,3 +657,19 @@ input[type=range]::-webkit-slider-thumb{border-color:var(--gold-soft);box-shadow
   background:rgba(196,148,74,.09);border-radius:0 6px 6px 0;font-size:12.5px;color:#7a6440;line-height:1.7}
 .note.ok{color:#5d7a52}
 @media(max-width:600px){.excerpt-note{font-size:12px}}
+
+/* ---------- 作者当时境遇（作品卡与全文页共用） ---------- */
+.sit{margin:9px 0 2px;padding:8px 12px;border-left:3px solid rgba(79,156,134,.6);background:rgba(79,156,134,.10);border-radius:0 6px 6px 0}
+.sit-hd{font:12.5px/1.6 var(--font-hei);color:#7fae9d;letter-spacing:.6px;margin-bottom:3px}
+.sit-hd i{font-style:normal;display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;margin-right:6px;border-radius:3px;background:rgba(79,156,134,.22);color:#9fd0bd;font-size:11px}
+.sit-l{font:12.5px/1.75 var(--font-hei);color:#93b8aa}
+.sit-t{font:13px/1.85 var(--font-song),serif;color:#c7d8cf}
+.reader-body .sit{margin-top:16px;border-left-color:rgba(79,156,134,.5);background:rgba(79,156,134,.09)}
+.reader-body .sit-hd{color:#4f7f6f}
+.reader-body .sit-l{color:#5f7c71}
+.reader-body .sit-t{color:#3d5349;font-size:15px;line-height:1.95}
+.reader-body .trans{margin-top:16px;padding:10px 14px;border-left:3px solid rgba(196,148,74,.55);background:rgba(196,148,74,.10);border-radius:0 6px 6px 0;font-size:15px;line-height:1.95;color:#5d4d33}
+.reader-body .trans i{font-style:normal;display:inline-block;margin-right:8px;padding:0 5px;border-radius:3px;background:rgba(196,148,74,.2);color:#8a6f3e;font-size:12px}
+
+/* 译文仅覆盖原节选时的说明文字（作品卡与全文页共用） */
+.trans .tr-hint { display:inline-block; margin-right:6px; font-style:normal; font-size:11px; color:var(--gold); opacity:.72; }

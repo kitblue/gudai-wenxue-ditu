@@ -2215,32 +2215,66 @@
     return o ? String(o.t || "").replace(/\s/g, "").length : 0;
   }
 
-  function fullLinkHTML(title) {
+  /* 诗人索引：按姓名取回诗人对象，供「当时境遇」与全文页复用 */
+  function poetByName(name) {
+    if (!name) return null;
+    var ps = DATA.poets || [];
+    for (var i = 0; i < ps.length; i++) if (ps[i].name === name) return ps[i];
+    return null;
+  }
+
+  /* 作者当时境遇：年份 + 年岁 + 所在 + 当年事件 */
+  function situHTML(poetName, year, stop) {
+    var p = poetByName(poetName);
+    if (!p) return "";
+    var bits = [];
+    var y = stop && stop.year != null ? stop.year : (year || 0);
+    if (y) {
+      var age = ageAt(p, y);
+      bits.push("时值 " + fmtYear(y) + " 年" + (age != null && age > 0 ? "，年 " + age + " 岁" : ""));
+    }
+    if (stop && stop.place) var pl = String(stop.place || "").replace(/\s+/g, ""), md = String(stop.modern || "").replace(/\s+/g, "");
+      bits.push("身在 " + pl + (md && md !== pl ? "（今 " + md + "）" : ""));
+    var ev = stop ? String(stop.event || "").trim() : "";
+    if (!bits.length && (!ev || ev === "—")) return "";
+    return '<div class="sit"><div class="sit-hd"><i>境</i>作者当时境遇</div>' +
+      (bits.length ? '<div class="sit-l">' + esc(bits.join("，")) + "</div>" : "") +
+      (ev && ev !== "—" ? '<div class="sit-t">' + esc(ev) + "</div>" : "") +
+      "</div>";
+  }
+
+  function fullLinkHTML(title, poetName, year) {
     var k = fullKeyOf(title);
     if (!k) return "";
     var it = fullTextOf(k), n = fullChars(it);
     return '<a class="full-link' + (it ? "" : " pending") + '" data-full="' + esc(k) +
+      '" data-full-poet="' + esc(poetName || "") + '" data-full-year="' + esc(year || "") +
       '" href="javascript:void(0)">' + (it ? "查看全文" : "全文待补") +
       (n ? '<i class="fl-n">' + n + " 字</i>" : "") + "</a>";
   }
 
-  function poemHTML(w, poetName, year) {
+  function poemHTML(w, poetName, year, stop) {
     if (!w || !w.title || String(w.title).trim() === "undefined") return "";
     var raw = String(w.title).replace(/[《》]/g, "").trim();
     var key = raw;
     var ft = fullTextOf(key), fn = fullChars(ft);
-    var disp = ft ? raw.replace(/[（(][^）)]*节选[^）)]*[）)]/g, "").trim() : raw;
+    var disp = ft ? raw.replace(/[（(][^）)]*(节选|选段|摘录|摘)[^）)]*[）)]/g, "").trim() : raw;
     var tr = TRANS[key] || TRANS[disp] || TRANS[w.title] || "";
-    var by = poetName ? '<span class="by">' + esc(poetName) + (year ? " · " + year + " 年" : "") + "</span>" : "";
+    var trLen = String(tr || "").replace(/\s/g, "").length;
+    var by = poetName ? '<span class="by">' + esc(poetName) + (year ? " · " + fmtYear(year) + " 年" : "") + "</span>" : "";
     var body = String(w.text || "").replace(/\s/g, "").length;
+    var origText = ft ? String(ft.t) : String(w.text || "");
     var note = "";
-    if (ft && body < fn * 0.85) {
-      note = '<div class="excerpt-note">此条原为节选（' + body + " 字），全文共 " + fn + " 字，点击右上「查看全文」读完整篇目。</div>";
+    if (ft && body < fn * 0.5) {
+      note = '<div class="excerpt-note">原录仅节选（' + body + " 字），已据全文库补全，此处直呈全篇（" + fn + " 字）。</div>";
     }
+    if (ft && ft.n) note += '<div class="excerpt-note">' + esc(ft.n) + "</div>";
     return '<div class="poem">' +
-      '<div class="ttl">《' + esc(disp) + "》" + by + fullLinkHTML(key) + "</div>" +
-      '<div class="orig">' + escLines(w.text) + "</div>" + note +
-      (tr ? '<div class="trans"><i>译</i>' + escLines(tr) + "</div>"
+      '<div class="ttl">《' + esc(disp) + "》" + by + fullLinkHTML(key, poetName, year) + "</div>" +
+      '<div class="orig">' + escLines(origText) + "</div>" + note + situHTML(poetName, year, stop) +
+      (tr ? '<div class="trans"><i>译</i>' +
+            (ft && trLen && trLen < fn * 0.6 ? '<em class="tr-hint">（此段译文对应原节选，全篇译文待补）</em>' : "") +
+            escLines(tr) + "</div>"
           : '<div class="trans none">此篇译文待补</div>') +
       "</div>";
   }
@@ -2303,7 +2337,7 @@
     });
     [a, b].forEach(function (s) {
       var sp = poemsSplit(p, s.works);
-      sp.poems.forEach(function (w) { html += poemHTML(w, fmtYear(s.year) + " 年 · " + s.place, 0); });
+      sp.poems.forEach(function (w) { html += poemHTML(w, p.name, s.year, s); });
       html += missHTML(sp.miss, fmtYear(s.year) + " 年 · " + s.place, 0);
     });
     $("modalBody").innerHTML = html;
@@ -2358,7 +2392,7 @@
       sp.poems.forEach(function (w) {
         if (shown >= LIMIT) return;
         shown += 1;
-        html += poemHTML(w, r.poet.name, fmtYear(r.stop.year));
+        html += poemHTML(w, r.poet.name, r.stop.year, r.stop);
       });
       if (sp.miss.length) {
         html += missHTML(sp.miss, r.poet.name, fmtYear(r.stop.year));
@@ -3019,19 +3053,44 @@
     if (el) el.style.display = "none";
   }
 
-  function openFullText(title) {
+  function openFullText(title, poetName, year) {
     var nm = fullKeyOf(title) || String(title || "");
     var item = fullTextOf(title);
+    var tr = TRANS[nm] || TRANS[String(title || "")] || "";
+    var y = Number(year) || 0;
     ensureReader();
-    $("readerTitle").textContent = "《" + nm + "》";
-    $("readerSrc").textContent = item ? ("全文据 " + (item.s || "通行本") + " 校录") : "";
+    $("readerTitle").textContent = "《" + nm + "》" + (poetName ? "　" + poetName : "");
+    $("readerSrc").textContent = item
+      ? ("全文据 " + (item.s || "通行本") + " 校录，共 " + fullChars(item) + " 字")
+      : "";
     var body = $("readerBody");
+    var html = "";
     if (!item) {
-      body.innerHTML = '<p class="reader-none">本文库暂收该篇节选或仅存篇名，全文正在据通行本补录。</p>';
+      html = '<p class="reader-none">本文库暂收该篇节选或仅存篇名，全文正在据通行本补录。</p>';
     } else {
-      body.innerHTML = String(item.t).split(/\n+/).filter(function (x) { return x.trim(); })
+      html = String(item.t).split(/\n+/).filter(function (x) { return x.trim(); })
         .map(function (x) { return "<p>" + esc(x.trim()) + "</p>"; }).join("");
     }
+    var p = poetByName(poetName);
+    if (p && y) {
+      var st = null, ps = p.stops || [];
+      for (var i = 0; i < ps.length; i++) if (ps[i].year === y) { st = ps[i]; break; }
+      html += situHTML(poetName, y, st);
+    } else if (p) {
+      html += '<div class="sit"><div class="sit-hd"><i>境</i>作者生平</div><div class="sit-t">' +
+        esc(p.dynasty || "") + "　" + esc(p.life || "") + (p.intro ? "　" + esc(p.intro) : "") + "</div></div>";
+    }
+    if (item && item.n) html = '<div class="excerpt-note">' + esc(item.n) + "</div>" + html;
+    if (tr) {
+      var trLen = String(tr).replace(/\s/g, "").length;
+      var fnAll = item ? fullChars(item) : 0;
+      html += '<div class="trans"><i>译</i>' +
+        (fnAll && trLen < fnAll * 0.6 ? '<em class="tr-hint">（此段译文对应原节选，全篇译文待补）</em>' : "") +
+        escLines(tr) + "</div>";
+    } else {
+      html += '<div class="trans none">此篇译文待补</div>';
+    }
+    body.innerHTML = html;
     var el = $("fullReader");
     el.style.display = "flex";
     body.scrollTop = 0;
@@ -3043,7 +3102,7 @@
     if (!a) return;
     e.preventDefault();
     e.stopPropagation();
-    openFullText(a.getAttribute("data-full"));
+    openFullText(a.getAttribute("data-full"), a.getAttribute("data-full-poet"), a.getAttribute("data-full-year"));
   }, true);
 
   document.addEventListener("keydown", function (e) {
