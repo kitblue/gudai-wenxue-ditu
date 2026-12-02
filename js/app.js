@@ -8,7 +8,7 @@
   var DATA = window.TANGSHI_DATA || { range: [700, 1210], poets: [] };
 
   /* 站点版本：页脚小字与文档元信息统一由此输出，发版只改这一处 */
-  var APP_VERSION = "v2.3.0";
+  var APP_VERSION = "v2.4.0";
   (function stampVersion() {
     function paint() {
       var el = document.getElementById("verTag");
@@ -545,6 +545,8 @@
     var curve = smoothPath(seq.map(function (s) { return [s.lon, s.lat]; }), SMOOTH_PER);
     /* 弧长参数化：流动光点沿线匀速取点，与渲染曲线同源，光点绝不会偏离线外 */
     var kxLen = Math.cos(((seq[0].lat + seq[seq.length - 1].lat) / 2) * Math.PI / 180) || 1;
+    /* 同一段路被往返多次时，弧线会完全重合；先按经过次序把重复的那几程错开 */
+    spreadDuplicates(seq, curve, kxLen);
     var cum = [0], totalLen = 0;
     for (var cq = 1; cq < curve.length; cq++) {
       totalLen += distPlane(curve[cq - 1], curve[cq], kxLen);
@@ -552,21 +554,121 @@
     }
     ent = {
       sig: sig, empty: false, p: p, seq: seq, curve: curve, cum: cum, total: totalLen,
-      icon: "flow-" + p.id, off: phaseSeed(p.id), color: p.color,
+      icon: "flow-" + p.id, off: phaseSeed(p.id), color: p.color, kx: kxLen,
       name: p.name, pid: p.id, dyn: p.dynasty || "", full: null
     };
     poetRouteCache[p.id] = ent;
     return ent;
   }
 
-  /* 单个诗人在某生长进度下的要素；进度到 1 之后结果固定，缓存一次反复复用 */
-  function poetFeatures(ent, t) {
-    if (t >= 1) { if (!ent.full) ent.full = buildPoetFeatures(ent, 1); return ent.full; }
-    return buildPoetFeatures(ent, t);
+  /* 往返重叠错开：把"同一段路第 n 次经过"的弧线整段抬起/压薄，端点仍落在站点上
+     —— 第一次不动，第二次抬到弧外侧，第三次压到弧内侧，之后逐层加大，视觉可分 */
+  function spreadDuplicates(seq, curve, kx) {
+    var n = seq.length;
+    if (n < 3 || !curve || curve.length < 2) return;
+    var seen = Object.create(null), lv = [];
+    for (var i = 1; i < n; i++) {
+      var ka = seq[i - 1].lon.toFixed(3) + "," + seq[i - 1].lat.toFixed(3);
+      var kb = seq[i].lon.toFixed(3) + "," + seq[i].lat.toFixed(3);
+      var key = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+      seen[key] = (seen[key] || 0) + 1;
+      lv.push(seen[key] - 1);
+    }
+    for (var s = 1; s < n; s++) {
+      var dup = lv[s - 1];
+      if (!dup) continue;
+      var a = seq[s - 1], b = seq[s];
+      var dx = (b.lon - a.lon) * kx, dy = b.lat - a.lat;
+      var chord = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+      /* 与 smoothPath 同取"向北"法向，保证叠加在原弧同一侧可比较 */
+      var nx = -dy / chord, ny = dx / chord;
+      if (ny < 0) { nx = -nx; ny = -ny; }
+      var step = Math.ceil(dup / 2), dir = dup % 2 ? 1 : -1;
+      var amp = Math.min(chord * 0.17, 300 / KM_PER_DEG) * step * dir;
+      var s0 = (s - 1) * SMOOTH_PER, s1 = s * SMOOTH_PER;
+      for (var j = s0 + 1; j < s1 && j < curve.length; j++) {
+        /* sin 权重：两端为 0（过站不偏移），中点最大 */
+        var w = Math.sin(Math.PI * (j - s0) / SMOOTH_PER);
+        curve[j][0] += (nx * amp * w) / kx;
+        curve[j][1] += ny * amp * w;
+      }
+    }
   }
 
-  function buildPoetFeatures(ent, t) {
-    var seq = ent.seq, curve = ent.curve, lines = [], tips = [], segs = [];
+  /* 段判重口径：两端坐标取三位小数后无向排序，与 spreadDuplicates 一致 */
+  function segKeyOf(a, b) {
+    var ka = a.lon.toFixed(3) + "," + a.lat.toFixed(3);
+    var kb = b.lon.toFixed(3) + "," + b.lat.toFixed(3);
+    return ka < kb ? ka + "|" + kb : kb + "|" + ka;
+  }
+
+  /* 跨诗人重叠错开：同一条路被好几位诗人走过时，按诗人先后分配"车道"，
+     第一位沿用原弧，其后依次抬到弧外侧、压到弧内侧、再逐层加大，
+     端点权重为 0，仍落在站点上——两位诗人因此并排成两条可分清的线，而不是互相盖住 */
+  function crossLanes(ents) {
+    var users = Object.create(null), i, ent;
+    for (i = 0; i < ents.length; i++) {
+      ent = ents[i];
+      if (!ent || ent.empty) continue;
+      for (var s = 1; s < ent.seq.length; s++) {
+        var k = segKeyOf(ent.seq[s - 1], ent.seq[s]);
+        (users[k] = users[k] || []).push([i, s]);
+      }
+    }
+    var out = new Array(ents.length), changed = false;
+    Object.keys(users).forEach(function (k) {
+      var list = users[k];
+      if (list.length < 2) return;
+      var used = Object.create(null), lane = -1;
+      list.forEach(function (it) {
+        var ei = it[0], si = it[1];
+        if (used[ei]) return;          /* 同一诗人多次经过该段，交给 spreadDuplicates 处理 */
+        used[ei] = 1;
+        lane += 1;
+        if (!lane) return;             /* 第一位不动 */
+        var e = ents[ei];
+        var a = e.seq[si - 1], b = e.seq[si];
+        var kx = e.kx || 1;
+        var dx = (b.lon - a.lon) * kx, dy = b.lat - a.lat;
+        var chord = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        var nx = -dy / chord, ny = dx / chord;
+        if (ny < 0) { nx = -nx; ny = -ny; }
+        var step = Math.ceil(lane / 2), dir = lane % 2 ? 1 : -1;
+        var amp = Math.min(chord * 0.13, 240 / KM_PER_DEG) * step * dir;
+        var cs = out[ei];
+        if (!cs) {
+          cs = out[ei] = e.curve.map(function (c) { return [c[0], c[1]]; });
+          changed = true;
+        }
+        var s0 = (si - 1) * SMOOTH_PER, s1 = si * SMOOTH_PER;
+        for (var j = s0 + 1; j < s1 && j < cs.length; j++) {
+          var w = Math.sin(Math.PI * (j - s0) / SMOOTH_PER);
+          cs[j][0] += (nx * amp * w) / kx;
+          cs[j][1] += ny * amp * w;
+        }
+      });
+    });
+    return changed ? out : null;
+  }
+
+  /* 坐标数组 → 弧长参数化（车道错开后曲线变了，光点必须按新长度重新取点） */
+  function arcParam(coords, kx) {
+    var cum = [0], total = 0;
+    for (var i = 1; i < coords.length; i++) {
+      total += distPlane(coords[i - 1], coords[i], kx);
+      cum.push(total);
+    }
+    return { cum: cum, total: total };
+  }
+
+  /* 单个诗人在某生长进度下的要素；进度到 1 之后结果固定，缓存一次反复复用 */
+  function poetFeatures(ent, t, coords) {
+    if (!coords && t >= 1) { if (!ent.full) ent.full = buildPoetFeatures(ent, 1, null); return ent.full; }
+    return buildPoetFeatures(ent, t, coords || null);
+  }
+
+  function buildPoetFeatures(ent, t, laneCoords) {
+    var seq = ent.seq, curve = laneCoords || ent.curve, lines = [], tips = [], segs = [];
     var coords = truncate(curve, t);
     if (coords.length < 2) return null;
     lines.push({
@@ -605,17 +707,39 @@
     return { lines: lines, tips: tips, segs: segs };
   }
 
+  /* 车道只随「可见诗人组合 + 年份区间」变化，与生长进度无关；
+     单独缓存一层，播放动画时每帧推进 t 也不会重算车道与弧长 */
+  var laneCache = { key: "", lanes: null, params: null };
+
   function buildRoutes(t) {
     var poets = visiblePoets();
     var sigs = poets.map(poetSig);
-    var key = t + "|" + poets.map(function (p, i) { return p.id + "@" + sigs[i]; }).join(";");
+    var poolKey = poets.map(function (p, i) { return p.id + "@" + sigs[i]; }).join(";");
+    var key = t + "|" + poolKey;
     if (routeCache.key === key && routeCache.lines) return routeCache;
+    var ents = poets.map(function (p, i) { return poetRoute(p, sigs[i]); });
+    /* 同一条路被多位诗人走过时给出错开车道；车道只换中间弧线，站点位置不动 */
+    if (laneCache.key !== poolKey) {
+      var ls = crossLanes(ents), ps = null;
+      if (ls) {
+        ps = new Array(ents.length);
+        for (var q = 0; q < ents.length; q++) if (ls[q]) ps[q] = arcParam(ls[q], ents[q].kx);
+      }
+      laneCache = { key: poolKey, lanes: ls, params: ps };
+    }
+    var lanes = laneCache.lanes, lparams = laneCache.params;
     var lines = [], tips = [], segs = [], paths = [];
     poets.forEach(function (p, pi) {
-      var ent = poetRoute(p, sigs[pi]);
+      var ent = ents[pi];
       if (ent.empty) return;
-      paths.push({ coords: ent.curve, cum: ent.cum, total: ent.total, icon: ent.icon, off: ent.off, color: ent.color });
-      var f = poetFeatures(ent, t);
+      var lane = lanes ? lanes[pi] : null;
+      if (lane) {
+        var ap = lparams[pi];
+        paths.push({ coords: lane, cum: ap.cum, total: ap.total, icon: ent.icon, off: ent.off, color: ent.color });
+      } else {
+        paths.push({ coords: ent.curve, cum: ent.cum, total: ent.total, icon: ent.icon, off: ent.off, color: ent.color });
+      }
+      var f = poetFeatures(ent, t, lane);
       if (!f) return;
       for (var i = 0; i < f.lines.length; i++) lines.push(f.lines[i]);
       for (var j = 0; j < f.tips.length; j++) tips.push(f.tips[j]);
@@ -783,14 +907,17 @@
     poets.forEach(function (p) {
       var seq = sortedStops(p).filter(stopVisible);
       var keep = tt >= 1 ? seq.length : Math.min(seq.length, Math.max(1, Math.floor((seq.length - 1) * tt) + 1));
-      seq.slice(0, keep).forEach(function (s) {
+      var lastIdx = seq.length - 1;
+      seq.slice(0, keep).forEach(function (s, idx) {
         var np = stopPoemCount(p, s);
         feats.push({
           type: "Feature",
           properties: {
             pid: p.id, si: s._i, year: s.year, poet: p.name,
             place: s.place, modern: s.modern || "", event: s.event || "", color: p.color,
-            np: np, hp: np > 0 ? 1 : 0
+            np: np, hp: np > 0 ? 1 : 0,
+            /* kind：1=生涯首站 2=生涯末站 0=中途站；末站只在生长到该站后才出现 */
+            kind: idx === 0 ? 1 : (idx === lastIdx ? 2 : 0)
           },
           geometry: { type: "Point", coordinates: [s.lon, s.lat] }
         });
@@ -1448,6 +1575,28 @@
         "circle-stroke-width": 1
       }
     });
+    /* 生涯首站：青绿水滴点，盖在诗人自身色点之上，一眼可辨起点 */
+    map.addLayer({
+      id: "dot-start", type: "circle", source: "dot",
+      filter: ["==", ["get", "kind"], 1],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 4.6, 6, 6, 9, 8],
+        "circle-color": "#3ce0c0",
+        "circle-stroke-color": "rgba(255,255,255,.92)",
+        "circle-stroke-width": 1.5
+      }
+    });
+    /* 生涯末站：暖红点，与起点、与诗人自身色都区分开 */
+    map.addLayer({
+      id: "dot-end", type: "circle", source: "dot",
+      filter: ["==", ["get", "kind"], 2],
+      paint: {
+        "circle-radius": ["interpolate", ["linear"], ["zoom"], 3, 4.6, 6, 6, 9, 8],
+        "circle-color": "#ff6a52",
+        "circle-stroke-color": "rgba(255,255,255,.92)",
+        "circle-stroke-width": 1.5
+      }
+    });
   }
 
   /* ---------- 纸本皮肤（纯矢量，无瓦片/无贴图） ---------- */
@@ -1530,6 +1679,9 @@
     var poemInk = skin.light ? "#96701c" : "#ffd873";
     set("dot-poem", "circle-stroke-color", poemInk);
     set("dot-poem-glow", "circle-color", poemInk);
+    /* 首末站点：浅色纸用沉一档的青/红，深色底用亮一档，保证两种底都看得清 */
+    set("dot-start", "circle-color", skin.light ? "#0e9d84" : "#3ce0c0");
+    set("dot-end", "circle-color", skin.light ? "#d9412a" : "#ff6a52");
     if (mapShell) {
       if (skin.light) mapShell.classList.add("light"); else mapShell.classList.remove("light");
     }
@@ -2716,7 +2868,9 @@
       { c: "var(--c-hydro,#7fc9ec)", t: "江河湖海" },
       { c: "var(--c-ridge,#93c9a6)", t: "山脉" },
       { c: "var(--c-peak,#e99368)", t: "名山" },
-      { c: "#e8c66a", t: "金环＝此地存诗" }
+      { c: "#e8c66a", t: "金环＝此地存诗" },
+      { c: "#3ce0c0", t: "青点＝生涯首站" },
+      { c: "#ff6a52", t: "红点＝生涯末站" }
     ].map(function (f) {
       return '<span class="lg"><i style="background:' + f.c + ';color:' + f.c + '"></i>' + f.t + "</span>";
     }).join("");
