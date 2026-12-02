@@ -17,7 +17,7 @@ AIGC:
 
 ## 一、快速开始
 
-1. 解压 `tangshi-map-web.zip` 到任意目录。
+1. 解压 `gudai-wenxue-ditu.zip` 到任意目录。
 2. 双击 `index.html`，用 Chrome / Edge / Firefox 打开。
 3. 左侧按朝代分组勾选文学家（列表带体裁角标、可滚动）、拖动年份区间、点击「▶ 按年推进」观看行迹随时间展开。
 4. 底图在「底图」下拉里切换，纸本四款 + 卫星影像；「显示」面板默认展开、各项默认全选，可按需关闭轨迹、标注、网格、河网与古代行政区划。
@@ -41,7 +41,7 @@ AIGC:
 ## 三、目录结构
 
 ```
-tangshi-map-web/
+gudai-wenxue-ditu/
 ├─ index.html          页面骨架与控制面板
 ├─ css/style.css       暗色国风主题样式
 └─ js/
