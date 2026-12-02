@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="古代诗词地图">
+  <rect width="64" height="64" rx="14" fill="#0d1620"/>
+  <rect x="3" y="3" width="58" height="58" rx="11" fill="none" stroke="#d3aa54" stroke-opacity=".7" stroke-width="2"/>
+  <text x="32" y="44" text-anchor="middle" font-family="Songti SC,SimSun,STSong,Georgia,serif" font-size="34" font-weight="600" fill="#eccf92">诗</text>
+</svg>

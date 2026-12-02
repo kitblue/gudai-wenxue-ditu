@@ -6,6 +6,18 @@
   "use strict";
 
   var DATA = window.TANGSHI_DATA || { range: [700, 1210], poets: [] };
+
+  /* 站点版本：页脚小字与文档元信息统一由此输出，发版只改这一处 */
+  var APP_VERSION = "v2.3.0";
+  (function stampVersion() {
+    function paint() {
+      var el = document.getElementById("verTag");
+      if (el) el.textContent = APP_VERSION;
+      document.documentElement.setAttribute("data-site-version", APP_VERSION);
+    }
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", paint);
+    else paint();
+  })();
   var GEO = window.TANGSHI_GEO || [];
   var POEMS = window.TANGSHI_POEMS || null;
   /* 补全文库：行迹数据里只存题名的作品，用这里的正文兜底（按诗人+题名索引） */
@@ -69,10 +81,10 @@
 
   /* ---------- 朝代顺序与文学体裁：侧栏分组 / 角标着色 ---------- */
   /* 按历史先后排列；未列出的朝代归到「其他」 */
-  var DYN_ORDER = ["周", "战国", "汉魏", "东晋", "南朝", "北朝", "唐", "宋", "元", "明", "清"];
+  var DYN_ORDER = ["周", "战国", "汉魏", "东晋", "南朝", "北朝", "唐", "宋", "元", "明", "清", "近现代"];
   var DYN_ERA = {
     "周": "先秦", "战国": "先秦", "汉魏": "汉魏六朝", "东晋": "汉魏六朝", "南朝": "汉魏六朝", "北朝": "汉魏六朝",
-    "唐": "唐", "宋": "宋", "元": "元", "明": "明清", "清": "明清"
+    "唐": "唐", "宋": "宋", "元": "元", "明": "明清", "清": "明清", "近现代": "近现代"
   };
   /* 体裁角标：文字 / 主色（用于行内 badge 与轨迹着色） */
   var KIND_META = {
@@ -2175,6 +2187,11 @@
         var pool = TEXTS[p.name] || null;
         if (pool && pool[key]) found = { title: key, text: pool[key] };
       }
+      /* 特别部分（伟人）以题名系年，正文统一从古籍全文库按题名回取，直呈全篇 */
+      if (!found && p.special) {
+        var ft0 = fullTextOf(key);
+        if (ft0 && ft0.t) found = { title: key, text: ft0.t };
+      }
       if (found) poems.push(found); else miss.push(key);
     });
     return { poems: poems, miss: miss };
@@ -2414,6 +2431,65 @@
   /* ---------- 侧栏 ---------- */
   var poetFilter = "";
 
+  /* 拼音检索：数据里只有汉字，姓名首字母与全拼取自 js/data-pinyin.js */
+  var PYNAME = window.PINYIN_INDEX || {};
+  /* 特别部分（伟人）成员索引：供列表重绘时保留专属样式 */
+  var SPECIAL_IDS = {};
+  DATA.poets.forEach(function (p) { if (p && p.special) SPECIAL_IDS[p.id] = true; });
+  function pyHit(name, kw) {
+    var pk = String(kw || "").replace(/[^a-z]/g, "");
+    if (!pk) return false;
+    var py = PYNAME[name];
+    if (!py) return false;
+    var parts = String(py).split("|");
+    /* 全拼、首字母均支持「/」分隔的多读法，如「岑参 censhen/cencan|cs」 */
+    var fulls = String(parts[0] || "").split("/").filter(Boolean);
+    var inis = String(parts[1] || "").split("/").filter(Boolean);
+    if (!fulls.length && !inis.length) return false;
+    var i;
+    if (pk.length === 1) {
+      for (i = 0; i < fulls.length; i++) if (fulls[i].indexOf(pk) === 0) return true;
+      for (i = 0; i < inis.length; i++) if (inis[i].indexOf(pk) === 0) return true;
+      return false;
+    }
+    for (i = 0; i < inis.length; i++) if (inis[i].indexOf(pk) === 0) return true;
+    for (i = 0; i < fulls.length; i++) if (fulls[i].indexOf(pk) >= 0) return true;
+    return false;
+  }
+
+  function matchPoet(p, kw) {
+    if (!kw) return true;
+    var hay = p.name + " " + (p.dynasty || "") + " " + kindMeta(p).t + " " + (p.intro || "") + " " + (p.stops || []).map(function (s) {
+      return (s.place || "") + " " + (s.modern || "") + " " + (s.event || "");
+    }).join(" ");
+    if (hay.toLowerCase().indexOf(kw) >= 0) return true;
+    return pyHit(p.name, kw);
+  }
+
+  function poetRow(p) {
+    var km = kindMeta(p);
+    var row = document.createElement("div");
+    row.className = "poet-item" + (state.sel[p.id] ? " on" : "") + (p.special ? " special" : "");
+    row.setAttribute("data-id", p.id);
+    row.innerHTML = '<span class="dot" style="background:' + p.color + ';color:' + p.color + '"></span>' +
+      '<span class="nm">' + esc(p.name) + '</span>' +
+      '<span class="kind-tag" style="--kt:' + km.c + '">' + esc(km.t) + '</span>' +
+      '<span class="plife">' + esc(lifeText(p.life)) + "</span>" +
+      '<button class="loc" type="button" title="定位足迹" aria-label="定位足迹">◎</button>';
+    row.addEventListener("click", function () {
+      state.sel[p.id] = !state.sel[p.id];
+      row.className = "poet-item" + (state.sel[p.id] ? " on" : "") + (p.special ? " special" : "");
+      refresh();
+    });
+    var locBtn = row.querySelector(".loc");
+    if (locBtn) locBtn.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      if (!state.sel[p.id]) { state.sel[p.id] = true; row.className = "poet-item on" + (p.special ? " special" : ""); refresh(); }
+      fitPoet(p);
+    });
+    return row;
+  }
+
   function renderPoetList() {
     var box = $("poetList");
     if (!box) return;
@@ -2423,18 +2499,32 @@
     var buckets = {}, order = DYN_ORDER.slice();
     order.forEach(function (g) { buckets[g] = []; });
     buckets["其他"] = [];
+    var specials = [];
     DATA.poets.forEach(function (p) {
+      if (!matchPoet(p, kw)) return;
+      if (p.special) { specials.push(p); return; }
       var g = buckets[p.dynasty] ? p.dynasty : "其他";
-      if (kw) {
-        var hay = p.name + " " + (p.dynasty || "") + " " + kindMeta(p).t + " " + (p.intro || "") + " " + (p.stops || []).map(function (s) {
-          return (s.place || "") + " " + (s.modern || "") + " " + (s.event || "");
-        }).join(" ");
-        if (hay.toLowerCase().indexOf(kw) < 0) return;
-      }
       buckets[g].push(p);
     });
     order.push("其他");
     var shown = 0;
+    /* 特别部分 · 伟人的诗词及轨迹：独立成组，始终置顶 */
+    if (specials.length) {
+      specials.sort(function (a, b) {
+        var ya = Array.isArray(a.life) ? a.life[0] : 9999;
+        var yb = Array.isArray(b.life) ? b.life[0] : 9999;
+        return ya - yb;
+      });
+      var shd = document.createElement("div");
+      shd.className = "group-h group-special";
+      shd.innerHTML = '<span class="gh-dyn">特别部分</span><span class="gh-era">伟人的诗词及轨迹</span>' +
+        '<span class="gh-count">' + specials.length + " 位</span>";
+      box.appendChild(shd);
+      specials.forEach(function (p) {
+        shown++;
+        box.appendChild(poetRow(p));
+      });
+    }
     order.forEach(function (g) {
       var arr = buckets[g];
       if (!arr.length) return;
@@ -2454,27 +2544,7 @@
       box.appendChild(hd);
       arr.forEach(function (p) {
         shown++;
-        var km = kindMeta(p);
-        var row = document.createElement("div");
-        row.className = "poet-item" + (state.sel[p.id] ? " on" : "");
-        row.setAttribute("data-id", p.id);
-        row.innerHTML = '<span class="dot" style="background:' + p.color + ';color:' + p.color + '"></span>' +
-          '<span class="nm">' + esc(p.name) + '</span>' +
-          '<span class="kind-tag" style="--kt:' + km.c + '">' + esc(km.t) + '</span>' +
-          '<span class="plife">' + esc(lifeText(p.life)) + "</span>" +
-          '<button class="loc" type="button" title="定位足迹" aria-label="定位足迹">◎</button>';
-        row.addEventListener("click", function () {
-          state.sel[p.id] = !state.sel[p.id];
-          row.className = "poet-item" + (state.sel[p.id] ? " on" : "");
-          refresh();
-        });
-        var locBtn = row.querySelector(".loc");
-        if (locBtn) locBtn.addEventListener("click", function (ev) {
-          ev.stopPropagation();
-          if (!state.sel[p.id]) { state.sel[p.id] = true; row.className = "poet-item on"; refresh(); }
-          fitPoet(p);
-        });
-        box.appendChild(row);
+        box.appendChild(poetRow(p));
       });
     });
     if (!shown) {
@@ -2503,7 +2573,10 @@
   function refreshList() {
     Array.prototype.forEach.call(document.querySelectorAll(".poet-item"), function (el) {
       var id = el.getAttribute("data-id");
-      el.className = "poet-item" + (state.sel[id] ? " on" : "");
+      /* 保留 special 标记，避免重绘时丢掉「特别部分」的专属样式 */
+      var on = state.sel[id] ? " on" : "";
+      var sp = el.classList.contains("special") || SPECIAL_IDS[id] ? " special" : "";
+      el.className = "poet-item" + on + sp;
     });
   }
 
@@ -2738,7 +2811,8 @@
       { n: "秦汉", s: -221, e: 220 }, { n: "魏晋南北朝", s: 220, e: 589 },
       { n: "隋唐", s: 581, e: 907 }, { n: "五代", s: 907, e: 960 },
       { n: "宋", s: 960, e: 1279 }, { n: "元", s: 1271, e: 1368 },
-      { n: "明", s: 1368, e: 1644 }, { n: "清", s: 1644, e: 1800 }
+      { n: "明", s: 1368, e: 1644 }, { n: "清", s: 1644, e: 1840 },
+      { n: "近现代", s: 1840, e: 1990 }
     ].forEach(function (era) {
       var s0 = Math.max(a, era.s), e0 = Math.min(b, era.e);
       if (e0 <= s0) return;
