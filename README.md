@@ -529,3 +529,21 @@ CBDB 与 CHGIS 数据按学术非商业用途使用，均需署名：China Biogr
 ### 5. 遗留
 - 车道错开按诗人勾选次序分配，勾选组合变化时车道序号会重排，弧线位置随之变化，属预期行为。
 - 共享路段极密（同一段三位以上诗人共用）时逐层外扩，最外层弧线离原路段略远，放大后仍可对照站点位置判读。
+
+## 二十一、本轮改动：移动端页脚说明折叠（v2.4.1）
+
+### 1. 折叠交互
+- 页脚新增折叠按钮 `button.foot-tog`（`id="footTog"`，`aria-expanded` / `aria-controls="footLegal"`）：显示「数据与版权说明」及当前状态字「展开 / 收起」，右侧带小三角指示。
+- 原三段版权与数据来源说明包入 `div.foot-legal`（`id="footLegal"`）；版本行 `span.verline` 仍留在按钮同层，折叠时始终可见。
+- 窄屏（`max-width:760px`）默认折叠，点击展开；展开后若面板底部超出视口，自动上滚 `over + 14` 像素，保证末段说明可见。
+- 通过 `matchMedia("(max-width:760px)")` 监听视口变化，跨断点时重置为折叠态，避免桌面展开状态残留到窄屏。
+
+### 2. 桌面保持原样
+- 宽屏下 `.foot-legal` 使用 `display:contents`，四段说明仍按原 flex 排布横向平铺；折叠按钮 `display:none`，交互与旧版完全一致。
+
+### 3. 版本
+- `js/app.js` 内 `APP_VERSION` 改为 `v2.4.1`，页脚小字与 `html[data-site-version]` 同步；`index.html` 静态 `#verTag` 一并同步，JS 未加载时不显示旧版本。
+
+### 4. 验证
+- 本地 HTTP + Edge（Playwright）实测 390×844：折叠态页脚高 52、按钮可见、说明 `display:none`、可见说明段 0、`aria-expanded=false`、无横向溢出；展开态说明 `display:block`、页脚高 346、可见说明段 3、状态字「收起」、`aria-expanded=true`，末句「字以公开出版物为准。」可见；再次点击恢复折叠态。
+- 1440×900 实测：按钮 `display:none`、说明 `display:contents`、可见说明段 3、页脚高 150、无横向溢出、控制台 0 报错。

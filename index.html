@@ -91,10 +91,17 @@
 </main>
 
 <footer class="foot">
+  <button type="button" class="foot-tog" id="footTog" aria-expanded="false" aria-controls="footLegal">
+    <span class="ft-txt">数据与版权说明</span>
+    <span class="ft-state" id="footTogState">展开</span>
+    <span class="ft-caret" aria-hidden="true"></span>
+  </button>
+  <div class="foot-legal" id="footLegal">
   <span>数据来源：诗人年寿与行迹参考《诗经》《楚辞》《旧唐书》《新唐书》《宋史》本传、傅璇琮《唐代诗人丛考》、谭其骧《中国历史地图集》等公开出版成果，上起西周《诗经》十五国风，中历楚辞汉赋、魏晋南北朝诗、唐宋诗词，下讫元曲、明清戏曲词，点位取今地经纬度，仅供示意。</span>
   <span>底图为代码矢量绘制（省界取自 DataV.GeoAtlas 公开行政区划数据并本地简化，山脉为示意简化线，河网与湖泊来自 Natural Earth 1:10m 公有领域数据）；唐道、宋路均为示意性分区，按今省域近似归属，不作历史地理精确复原；本图为社区整理的非官方示例（非王兆鹏团队原始数据库），仅用于个人学习研究。卫星影像底图在底图下拉中选择，影像来自 Esri World Imagery（© Esri、Maxar、Earthstar Geographics 等），仅选择时在线加载。</span>
   <span>「特别部分 · 伟人的诗词及轨迹」收毛泽东、周恩来、朱德、陈毅、叶剑英五家旧体诗词一十七首，行迹系年参《毛泽东年谱》《周恩来年谱》《朱德年谱》《陈毅年谱》《叶剑英年谱》及《毛泽东诗词》通行本，地名取今地经纬度，仅供示意；诗作文字以公开出版物为准。</span>
-  <span class="verline">古代诗词地图 · <b id="verTag">v2.4.0</b></span>
+  </div>
+  <span class="verline">古代诗词地图 · <b id="verTag">v2.4.1</b></span>
 </footer>
 
 <div class="modal" id="modal" hidden>
@@ -131,5 +138,40 @@
 <script src="js/data-modern.js"></script>
 <script src="js/data-pinyin.js"></script>
 <script src="js/app.js"></script>
+<script>
+/* 页脚「数据与版权说明」窄屏折叠逻辑
+   桌面端由 CSS 保证三段说明恒为全量显示，入口隐藏；窄屏默认收起，点击入口展开／收起。 */
+(function () {
+  var mq = window.matchMedia("(max-width:760px)");
+  var tog = document.getElementById("footTog");
+  var panel = document.getElementById("footLegal");
+  var state = document.getElementById("footTogState");
+  if (!tog || !panel) return;
+
+  function apply(open) {
+    if (open) panel.classList.add("is-open");
+    else panel.classList.remove("is-open");
+    tog.setAttribute("aria-expanded", open ? "true" : "false");
+    tog.setAttribute("aria-label", (open ? "收起" : "展开") + "数据与版权说明");
+    if (state) state.textContent = open ? "收起" : "展开";
+    if (open) {
+      /* 展开后若说明块超出视口底部，轻推页面使全文可见 */
+      var over = panel.getBoundingClientRect().bottom - window.innerHeight;
+      if (over > 0) window.scrollBy({ top: over + 14, behavior: "smooth" });
+    }
+  }
+
+  function sync() {
+    if (!mq.matches) apply(false);
+  }
+
+  tog.addEventListener("click", function () {
+    apply(tog.getAttribute("aria-expanded") !== "true");
+  });
+  if (mq.addEventListener) mq.addEventListener("change", sync);
+  else if (mq.addListener) mq.addListener(sync);
+  apply(false);
+})();
+</script>
 </body>
 </html>

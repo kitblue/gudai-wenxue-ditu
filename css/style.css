@@ -292,6 +292,9 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
   padding:6px 20px 14px;font-size:11px;line-height:1.7;color:#9cb1c4;
 }
 .foot span{max-width:49%}
+/* 说明三段包在 .foot-legal 中：桌面端用 display:contents 保持原有多列排布不变，
+   窄屏折叠入口（.foot-tog）由下方媒体查询启用 */
+.foot-legal{display:contents}
 
 /* ---------- 弹窗 ---------- */
 .modal{
@@ -687,3 +690,41 @@ input[type=range]::-webkit-slider-thumb{border-color:var(--gold-soft);box-shadow
 .group-h.group-special .gh-era { color: #d0a98c; }
 .poet-item.special .nm { font-weight: 700; letter-spacing: .02em; }
 .poet-item.special .dot { box-shadow: 0 0 0 2px rgba(179, 56, 44, .28); }
+
+/* ---------- 页脚说明：窄屏折叠（v2.4.1） ---------- */
+/* 折叠入口：桌面端隐藏，窄屏显示为一行胶囊按钮 */
+.foot-tog{
+  display:none;align-items:center;gap:7px;flex:0 0 auto;
+  padding:5px 12px;border-radius:999px;cursor:pointer;
+  font:400 12.5px/1.5 var(--font-hei);letter-spacing:.06em;
+  color:#e8cc8e;background:rgba(211,170,84,.08);
+  border:1px solid rgba(211,170,84,.32);
+  transition:background .15s,border-color .15s,color .15s;
+  -webkit-tap-highlight-color:transparent;
+}
+.foot-tog:hover{background:rgba(211,170,84,.16);border-color:rgba(211,170,84,.55);color:#f4e0ae}
+.foot-tog:focus-visible{outline:2px solid rgba(79,156,134,.75);outline-offset:2px}
+.foot-tog .ft-state{font-size:11px;letter-spacing:.04em;color:#9fb6c9}
+.foot-tog .ft-caret{
+  width:0;height:0;margin-left:1px;
+  border-left:4px solid transparent;border-right:4px solid transparent;border-top:5px solid currentColor;
+  transition:transform .18s ease;
+}
+.foot-tog[aria-expanded="true"]{color:#f4e0ae;background:rgba(211,170,84,.16);border-color:rgba(211,170,84,.55)}
+.foot-tog[aria-expanded="true"] .ft-caret{transform:rotate(180deg)}
+
+@media (max-width:760px){
+  .foot{align-items:center;gap:10px;padding:9px 12px 12px}
+  .foot-tog{display:inline-flex}
+  .foot-legal{
+    display:none;flex:1 0 100%;min-width:0;
+    margin-top:2px;padding:10px 12px;
+    border:1px solid rgba(59,80,104,.6);border-radius:10px;
+    background:linear-gradient(180deg,rgba(19,28,38,.62),rgba(12,19,27,.42));
+    font-size:11px;line-height:1.75;color:#9fb4c6;
+  }
+  .foot-legal.is-open{display:block}
+  .foot-legal>span{display:block;max-width:100%;margin:0 0 8px}
+  .foot-legal>span:last-child{margin-bottom:0}
+  .foot .verline{margin-top:0;flex:0 0 auto;text-align:right;white-space:nowrap;font-size:10.5px}
+}

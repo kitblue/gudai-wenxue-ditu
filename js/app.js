@@ -8,7 +8,7 @@
   var DATA = window.TANGSHI_DATA || { range: [700, 1210], poets: [] };
 
   /* 站点版本：页脚小字与文档元信息统一由此输出，发版只改这一处 */
-  var APP_VERSION = "v2.4.0";
+  var APP_VERSION = "v2.4.1";
   (function stampVersion() {
     function paint() {
       var el = document.getElementById("verTag");
